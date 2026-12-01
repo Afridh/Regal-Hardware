@@ -3414,6 +3414,7 @@ tr.rowlink button{cursor:pointer}
 .cu-row .bal{text-align:right;white-space:nowrap;flex:0 0 auto}
 .cu-row .bal b{display:block;font-family:Archivo,sans-serif;font-size:14px}
 .cu-row .bal i{font-style:normal;font-size:10.5px;color:var(--steel)}
+.cu-row .bal i.bal-c,.cu-row .bal i.bal-t{display:block}.cu-row .bal i.bal-t{font-weight:700}
 .cu-row .bal.over b{color:var(--chip-rust)}
 .cu-row .bal.clear b{color:var(--chip-green);font-weight:700;font-size:12px}
 /* what is owed, by how long it has been owed */
@@ -30516,6 +30517,7 @@ function supAge(id){
   return a;
 }
 const supLastSeen=(id)=>{ const b=S.purchases.filter(p=>p.supplierId===id&&!purOff(p)).map(p=>p.date), p=S.payments.filter(x=>!x.dir&&x.supplierId===id).map(x=>x.date); return [...b,...p].sort().pop()||null };
+const supChqSum=(s)=>supChequesOut(s).reduce((a,c)=>a+(+c.amount||0),0);
 const supChequesOut=(s)=>S.cheques.filter(c=>c.dir==='ISSUED'&&c.party===s.name&&['ISSUED','PRINTED'].includes(c.status));
 function supList(){
   let list=S.suppliers.filter(x=>(supFilter==='inactive'?x.active===false:x.active!==false)&&custMatch(x,supQ));
@@ -30540,6 +30542,10 @@ function suppliers(){
   const totOwed=all.reduce((a,x)=>a+Math.max(0,partyBal('S',x.id)),0);
   const chqOut=S.cheques.filter(c=>c.dir==='ISSUED'&&['ISSUED','PRINTED'].includes(c.status)).reduce((a,c)=>a+c.amount,0);
   const nLate=all.filter(x=>supAge(x.id).old>0).length;
+  /* 1 Dec 2026 (the owner: "show a different column, cheque to pass, and total outstanding"): a cheque given to a supplier
+     takes the amount off what is owed at once, though the money has not left the bank. So beside the outstanding stand
+     the cheques still to pass, and the two together: what the shop still has to find. */
+  const supChqAll=all.reduce((a,x)=>a+supChqSum(x),0);
   const compact=v=>v>=1e6?'Rs '+(v/1e6).toFixed(2)+'M':v>=1e5?'Rs '+Math.round(v/1e3)+'k':fmt(v);
   return `<h1 style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap">Suppliers
     <span style="display:flex;gap:6px"><button class="btn ghost" data-act="outPrint" data-kind="S" title="Every supplier the shop owes, with the age of the bills — one A4 landscape sheet">🖨 Print outstanding</button><button class="btn ghost" data-act="cuLoginsAll" data-kind="S" title="Every supplier gets a user name and a password of their own">Sign-ins for everyone</button>
@@ -30548,9 +30554,9 @@ function suppliers(){
    <div class="card cu-list pt-list no-invert">
     ${ptKind('S')}
     <div class="cu-strip">
-     <div>Suppliers<b>${all.length}</b></div>
-     <div>Outstanding<b title="${fmt(totOwed)}" style="color:${totOwed>0?'var(--chip-rust)':'var(--chip-green)'}">${compact(totOwed)}</b></div>
-     <div>${nLate?'Over 60 days':'Cheques out'}<b title="${fmt(chqOut)}">${nLate||compact(chqOut)}</b></div>
+     <div title="Bills not paid yet · ${all.length} suppliers${nLate?' · '+nLate+' over 60 days':''}">Outstanding<b title="${fmt(totOwed)}" style="color:${totOwed>0?'var(--chip-rust)':'var(--chip-green)'}">${compact(totOwed)}</b></div>
+     <div title="Cheques given to suppliers that have not passed at the bank yet">Cheques to pass<b title="${fmt(supChqAll)}">${compact(supChqAll)}</b></div>
+     <div title="Outstanding and the cheques still to pass, together">Total outstanding<b title="${fmt(totOwed+supChqAll)}" style="color:${totOwed+supChqAll>0?'var(--chip-rust)':'var(--chip-green)'}">${compact(totOwed+supChqAll)}</b></div>
     </div>
     <div class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
      <input id="supQ" value="${noteEsc(supQ)}" placeholder="Name, contact, phone, code…" autocomplete="off"><span class="search-k"><i class="kbd">↑↓</i><i class="kbd">Enter</i></span></div>
@@ -30559,12 +30565,12 @@ function suppliers(){
     <div class="chips" style="margin-bottom:6px"><span class="muted" style="align-self:center">Sort</span>
      ${[['owed','Outstanding'],['oldest','Oldest bill'],['recent','Recent'],['name','Name']].map(f=>`<button class="${supSort===f[0]?'on':''}" data-supsort="${f[0]}">${f[1]}</button>`).join('')}</div>
     <div class="muted" style="margin:0 0 4px 4px">${list.length} of ${all.length}</div>
-    <div class="cu-rows">${list.map(x=>{const o=partyBal('S',x.id), ag=supAge(x.id), seen=supLastSeen(x.id), pc=supChequesOut(x).length, ord=S.orders.filter(od=>od.sid===x.id&&(od.status==='pending'||od.unreadShop)).length;
+    <div class="cu-rows">${list.map(x=>{const o=partyBal('S',x.id), ag=supAge(x.id), seen=supLastSeen(x.id), pc=supChequesOut(x).length, pcs=supChqSum(x), ord=S.orders.filter(od=>od.sid===x.id&&(od.status==='pending'||od.unreadShop)).length;
       return `<div class="cu-row ${x.id===supSel?'sel':''} ${x.enabled?'haspage':''}" data-act="sup" data-id="${x.id}" tabindex="-1">
        ${avatarOf(x)}
        <div class="nm"><b>${x.name}</b><span>${x.contact||''}${x.contact&&x.phone?' · ':''}${x.phone||''}${seen?' · '+agoTxt(seen):''}</span>
         <div class="cu-tags">${ag.old>0?'<span class="tag bad">60+ days</span>':ag.mid>0?'<span class="tag warn">31–60 days</span>':''}${pc?`<span class="tag blue">${pc} cheque${pc===1?'':'s'} out</span>`:''}${ord?`<span class="tag warn">${ord} order${ord===1?'':'s'}</span>`:''}${x.enabled?'<span class="tag page">own page</span>':''}</div>${ptRowBar(o,ag.oldest,0)}</div>
-       <div class="bal ${o>0?'over':'clear'}"><b>${o>0?fmt(o):'settled'}</b>${o>0?`<i>${ag.n} bill${ag.n===1?'':'s'} · ${ag.oldest}d</i>`:''}</div></div>`}).join('')
+       <div class="bal ${o>0?'over':'clear'}"><b>${o>0?fmt(o):'settled'}</b>${o>0?`<i>${ag.n} bill${ag.n===1?'':'s'} · ${ag.oldest}d</i>`:''}${pcs>0.005?`<i class="bal-c">cheques to pass ${fmt(pcs)}</i><i class="bal-t">total ${fmt(Math.max(0,o)+pcs)}</i>`:''}</div></div>`}).join('')
       ||`<div class="muted" style="padding:16px 8px">Nobody matches that.${supQ?` <a href="#" data-act="supNew" data-q="${supQ.replace(/"/g,'&quot;')}">Add “${supQ}”</a>`:''}</div>`}</div>
    </div>
    <div class="card flex1 cu-panel pt-panel" style="min-width:0">${s?supplierPanel(s):'<div class="muted">No suppliers yet — add the first one.</div>'}</div>
@@ -30692,7 +30698,8 @@ function supplierPanel(s){
    ${(()=>{ const chqSum=pend.reduce((a,c)=>a+c.amount,0), dv=damageValue(s.id), dn=damageOpen(s.id);
      return ptTiles([
      {cls:owed>0.005?'r no-invert':'clear',l:'Outstanding',v:fmt(owed),x:ptAge(ag,owed),s:open.length?`${open.length} unpaid bill${open.length===1?'':'s'} · oldest ${ag.oldest} days`:'nothing outstanding'},
-     {l:'Cheques out',v:fmt(chqSum),s:pend.length?`${pend.length} not yet cleared`:'none pending'},
+     {l:'Cheques to pass',v:fmt(chqSum),s:pend.length?`${pend.length} given, not passed at the bank yet`:'none waiting'},
+     {cls:Math.max(0,owed)+chqSum>0.005?'r no-invert':'clear',l:'Total outstanding',v:fmt(Math.max(0,owed)+chqSum),s:chqSum>0.005?'outstanding + cheques to pass':'the same as the outstanding'},
      {l:'Last payment',v:lastPay?fmt(lastPay.total):'—',s:lastPay?`${lastPay.date} · ${lastPay.lines.map(l=>l.method.toLowerCase()).join('+')} · ${agoTxt(lastPay.date)}`:'nothing paid yet'},
      dv>0?{cls:'warn',l:'Damaged, back to them',v:fmt(dv),s:`<a href="#" data-view="damages">${dn.length} piece${dn.length===1?'':'s'} · ${dn.filter(d=>d.status==='held').length} still here</a>${dmgHold(s.id).length?' · <b style="color:var(--chip-rust,#C0442C)">payments on hold</b>':''}`}:null,
      {l:'Bought in all',v:fmt(bought),s:`${pur.length} GRN${pur.length===1?'':'s'} · paid ${fmt(paidTot)}`}]) })()}
