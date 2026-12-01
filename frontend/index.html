@@ -1676,6 +1676,9 @@ pre.sms{background:var(--panel);border:1px solid var(--line);border-left:4px sol
 .od-chip{display:inline-block;font-size:11px;font-weight:600;padding:3px 8px;border-radius:999px;background:#eef2f6;color:var(--ink);white-space:nowrap}
 .od-chip.warn{background:#fff1d6;color:#8a5a00}
 .od-chip.ok{background:#e3f4ea;color:#1e7a4a}
+.od-next{margin-top:10px;padding:8px 12px;border-radius:var(--r);background:var(--tint-yellow);border:1px solid #E3C55A;color:#2A2103;font-size:13px;font-weight:600}
+.od-next.end{background:var(--line2);border-color:var(--line);color:var(--steel);font-weight:400}
+.act-road{margin-top:6px}.act-road .od-prog{margin-top:6px;max-width:460px}.act-road .od-next{margin-top:8px;display:inline-block;padding:5px 10px;font-size:12.5px}
 .od-prog{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));margin-top:10px;max-width:560px}
 .od-prog span{position:relative;display:grid;justify-items:center;gap:4px;font-size:10.5px;color:var(--steel)}
 .od-prog span::before{content:"";position:absolute;top:5px;left:-50%;right:50%;height:2px;background:var(--line)}
@@ -12615,6 +12618,29 @@ function ordProgress(o){
   const {road,at}=ordRoad(o); if(at<0) return '';
   return `<div class="od-prog" style="--n:${road.length}">${road.map((s,i)=>`<span class="${i<at?'past':i===at?'now':''}"><i></i><em>${s}</em></span>`).join('')}</div>`;
 }
+/* 1 Dec 2026 (the owner: "the online order process is misleading — if the order is accepted there is no way to see the
+   next step; show in the action area every stage"). An order window left open after Accept still showed Accept, and
+   the order left the New list for Packing without a word. Now: every place that shows an order says what stage it
+   is at and what to press next; the open window and the list follow the order to its new stage. */
+function ordNext(o){
+  if(ordCodOpen(o)) return 'Next: press “Cash handed in” when the rider or courier brings the money';
+  return ({placed:'Next: press “Accept” to take the order (or “Cannot do it”)',
+    accepted:'Next: pack the goods, then press “Packed — ready”',
+    ready:'Next: press “Bill it at the till” to make the bill'+(o.deliver&&!(+o.del>0)?' — call them with the delivery charge first':''),
+    invoiced:o.deliver?'Next: press “Send out” when it leaves with the rider or courier':'Next: press “Collected” when the customer takes it',
+    despatched:'Next: press “Delivered” once it has reached them',
+    done:'Finished — delivered',collected:'Finished — collected',rejected:'Not accepted',cancelled:'Cancelled'})[o.status]||'';
+}
+const ordNextHtml=(o)=>{ const t=ordNext(o); return t?`<div class="od-next ${/^Finished|^Not|^Cancel/.test(t)?'end':''}">${escM(t)}</div>`:'' };
+// the list is moved to the stage the order has gone to, and its window is drawn again with the next button
+function ordFollow(o,wasOpen){
+  const cur=ORD_STAGES.find(x=>x[0]===storeOrdF);
+  if(cur&&!cur[3](o)){ const to=ORD_STAGES.find(x=>x[3](o)); if(to) storeOrdF=to[0] }
+  // the Action centre: an accepted order leaves Decisions for To do — the page goes there with it, so the next step is in sight
+  if(S.view==='actions'){ try{ const it=actionItems().find(x=>x.cat==='web'&&x.key===o.no); if(it){ inTab=(it.cat==='approve'||isDecision(it))?'decide':'todo'; actCat='all'; actQ='' } }catch(e){} }
+  return wasOpen;
+}
+const ordWinOpen=()=>!!document.querySelector('.modal .od-mact');
 function ordActs(o,c){
   const no=escM(o.no), b=(act,label,cls='ghost',extra='')=>`<button class="btn ${cls} sm" data-act="${act}" data-no="${no}"${extra}>${label}</button>`;
   const a=[];
@@ -12642,7 +12668,7 @@ function ordCard(o,i){
       <div class="od-ship">${storeIc(ordShipIc(o))}<span><b>${escM(ordShipWord(o))}</b>${o.deliver&&o.address?`<small>${escM(o.address)}</small>`:''}</span></div>
       <div class="items">${escM(items.slice(0,3).join(' · '))}${items.length>3?` <span class="muted">+${items.length-3} more</span>`:''}</div>
       ${o.note2&&['rejected','cancelled'].includes(o.status)?`<div class="od-why">${escM(o.note2)}</div>`:''}
-      ${ordProgress(o)}</div>
+      ${ordProgress(o)}${ordNextHtml(o)}</div>
     <div class="money"><b>${fmt(o.total)}</b><small>${escM(ORD_PAY[o.pay]||'')}</small>${storeTag(o.status)}${cod}</div>
     <div class="acts">${ordActs(o,c)}</div></div>`;
 }
@@ -12706,7 +12732,7 @@ function webDispatch(no){
     if(!again) o.status='despatched';
     webEvent(o,(again?'Changed: ':'Sent out — ')+(mode==='rider'?`with ${ship.rider}${ship.riderPhone?' ('+ship.riderPhone+')':''}`:`by ${ship.courier}${ship.trackNo?', tracking '+ship.trackNo:''}`));
     if(c.phone) sms(c.phone,`Your online order ${o.no} is on its way.\n`+(mode==='rider'?`${ship.rider} is bringing it${ship.riderPhone?' — '+ship.riderPhone:''}.`:`Sent by ${ship.courier}${ship.trackNo?'\nTracking No: '+ship.trackNo:''}${ship.trackUrl?'\n'+ship.trackUrl:''}`)+(o.cod&&o.cod.state==='due'?`\nPlease keep ${fmt(o.cod.amount)} ready.`:''),'customer');
-    notify('order',`${o.no} sent out`,'weborders'); m.remove(); render(); toast(`${o.no} is on its way`,'ok');
+    notify('order',`${o.no} sent out`,'weborders'); m.remove(); ordFollow(o); render(); toast(`${o.no} is on its way. ${ordNext(o)}`,'ok');
   };
 }
 function webCancel(no){
@@ -12956,11 +12982,13 @@ function actionItems(){
     const base={cat:'web',view:'weborders',who:c.name,when:`${o.date||''} ${o.time||''}`.trim(),amount:o.total,key:o.no,
       sub:`${o.no} · ${n} item${n===1?'':'s'} · ${how}${o.note?` · “${o.note}”`:''}`};
     const no=`data-no="${esA(o.no)}"`, open=actBtn('webShow','Open',no), wa=c.phone?actBtn('orderWa',WA_ICON,no+' title="WhatsApp them"','ghost wa'):'';
+    base.list=`<div class="act-road">${ordProgress(o)}${ordNextHtml(o)}</div>`;
     if(o.status==='placed') push({...base,pri:1,title:`New online order from ${c.name}`,tag:'New',acts:[actBtn('webSet','Accept',no+' data-s="accepted"','tape'),actBtn('webReject','Cannot do it',no),open,wa]});
-    else if(o.status==='accepted') push({...base,pri:3,title:`Pick ${c.name}'s order`,tag:'Being picked',acts:[actBtn('webSet','Picked — ready',no+' data-s="ready"','tape'),open,wa]});
+    else if(o.status==='accepted') push({...base,pri:3,title:`Pack ${c.name}'s order`,tag:'Packing',acts:[actBtn('webSet','Packed — ready',no+' data-s="ready"','tape'),open,wa]});
     else if(o.status==='ready') push({...base,pri:2,title:`Bill ${c.name}'s order`,tag:'Ready',acts:[actBtn('webBill','Bill it at the till',no,'tape'),open,wa]});
-    else if(o.status==='invoiced') push({...base,pri:3,title:o.deliver?`Send ${c.name}'s order out`:`${c.name} to collect their order`,tag:'Billed',acts:[o.deliver?actBtn('webSet','Sent out',no+' data-s="despatched"','tape'):actBtn('webSet','Collected',no+' data-s="collected"','tape'),open,wa]});
+    else if(o.status==='invoiced') push({...base,pri:3,title:o.deliver?`Send ${c.name}'s order out`:`${c.name} to collect their order`,tag:'Billed',acts:[o.deliver?actBtn('webDispatch','Send out',no,'tape'):actBtn('webSet','Collected',no+' data-s="collected"','tape'),open,wa]});
     else if(o.status==='despatched') push({...base,pri:4,title:`Has ${c.name}'s order arrived?`,tag:'On the way',acts:[actBtn('webSet','Delivered',no+' data-s="done"','tape'),open,wa]});
+    else if(ordCodOpen(o)) push({...base,pri:2,title:`Cash to come in for ${c.name}'s order`,tag:'Cash with the rider',amount:o.cod.amount,acts:[actBtn('webCodIn',`Cash handed in · ${fmt(o.cod.amount)}`,no,'tape'),open,wa]});
   }
   /* approvals */
   if(typeof apPending==='function') for(const a of apPending()){
@@ -13480,7 +13508,7 @@ function webShow(no){
     <tr class="sum"><td colspan="3"><b>To pay</b></td><td class="n"><b>${fmt(o.total)}</b></td><td></td></tr></table>
    <div class="card" style="margin-top:10px;display:flex;gap:16px;flex-wrap:wrap"><div><small class="muted">How it goes</small><div><b>${escM(ordShipWord(o))}</b></div>${o.deliver&&o.address?`<div class="muted">${escM(o.address)}</div>`:''}</div>
      <div><small class="muted">Payment</small><div><b>${escM(ORD_PAY[o.pay]||'—')}</b></div>${o.cod?`<div class="muted">${({due:'to collect',with:'with the rider',in:'handed in',paid:'paid at the till'})[o.cod.state]||''} ${o.cod.amount?fmt(o.cod.amount):''}</div>`:''}</div></div>
-   ${ordProgress(o)}
+   ${ordProgress(o)}${ordNextHtml(o)}
    ${o.note?`<div class="card note" style="margin-top:10px"><b>Note from them:</b> ${escM(o.note)}</div>`:''}
    <div class="thread" style="margin-top:10px">${(o.events||[]).map(e=>`<div class="ev"><b>${escM(e.by||e.who||'')}</b> <span class="muted">· ${escM(typeof e.at==='number'?new Date(e.at).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):e.at||'')}</span><div>${escM(e.what||e.text||'')}</div></div>`).join('')}</div>
    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
@@ -13489,8 +13517,8 @@ function webShow(no){
 }
 function webEvent(o,what){ (o.events=o.events||[]).push({by:S.user.name,at:new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}),what}) }
 function webSet(no,st,note){
-  const o=S.web.orders.find(x=>x.no===no), c=C(o.cid);
-  o.status=st; if(note)o.note2=note;
+  const o=S.web.orders.find(x=>x.no===no), c=C(o.cid), wasOpen=ordWinOpen();
+  o.status=st; if(note)o.note2=note; ordFollow(o);
   webEvent(o,({accepted:'Accepted — being packed',ready:'Packed and ready',rejected:'Not accepted — '+(note||''),cancelled:'Cancelled — '+(note||''),
     despatched:'Sent out',done:'Delivered',collected:'Collected'})[st]||st);
   // cash on delivery: once it is delivered the cash is with the rider (or courier) until it is handed in
@@ -13499,7 +13527,8 @@ function webSet(no,st,note){
     rejected:'Sorry, we could not take this order.'+(note?'\nReason: '+note:''),cancelled:'It has been cancelled.'+(note?'\nReason: '+note:'')+'\nPlease call us if anything is unclear.',
     done:'Delivered. Thank you for shopping with us.',collected:'Collected. Thank you for shopping with us.'})[st]||st}`,'customer');
   notify('order',`Online order ${o.no} — ${(STORE_ST[st]||[st])[0]}`,'weborders');
-  render(); toast(`${o.no} — ${(STORE_ST[st]||[st])[0]}`,'ok');
+  render(); if(wasOpen) webShow(no);
+  { const nx=ordNext(o); toast(`${o.no} — ${(STORE_ST[st]||[st])[0]}${nx&&/^Next/.test(nx)?'. '+nx:''}`,'ok') }
 }
 /* A web order billed at the till: the order takes the bill's number and moves to Billed. Cash on
    delivery that was not taken at the till is what the rider has to collect. */
