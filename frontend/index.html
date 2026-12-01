@@ -20184,7 +20184,7 @@ function billTotal(){ return +(S.pos.lines.reduce((a,l)=>a+l.qty*l.price-l.disc,
 const lastBillHere=()=>{ const real=S.sales.filter(s=>(s.lines||[]).length&&!s.returnOf&&!s.proof&&!(+s.total<0)); return real.filter(s=>s.terminal===S.terminal).at(-1)||real.at(-1) };
 function spBillCopy(){ const s=lastBillHere(); if(!s) return toast('No bill yet to copy');
   if(Date.now()-(window._billCopyAt||0)<4000) return toast(`${s.no} has just been printed. Press again in a moment for another copy`,'warn');
-  window._billCopyAt=Date.now(); billPrintNow(s.no,[CS.paper,S.pos.lastBill].find(k=>k==='a5'||k==='r80')||'r80'); const q=$('#csQ'); if(q) q.focus() }
+  window._billCopyAt=Date.now(); billPrintNow(s.no,[s.paper,creditBill(s)?'a5':'',S.pos.lastBill].find(k=>k==='a5'||k==='r80')||'r80');   /* the copy comes out the size the bill itself was printed: large for large, small for small */ const q=$('#csQ'); if(q) q.focus() }
 function quickCash(){ if(!S.pos.lines.length) return; const t=billTotal(); if(t<=0.005) return openPay(); openPay({box:+t.toFixed(2),then:'PRINT'}) }
 function openPay(resume){
   const L=S.pos.lines; if(!L.length) return;
@@ -28472,6 +28472,8 @@ const BILL_SENT_WITHIN_MS=8000;
 const billSentLately=new Map();
 function printBill(inv,f='a5'){
   f=billPaper(inv,f);
+  // which paper the bill itself came out on is kept on the bill, so BILL COPY prints the copy the same size (1 Dec 2026)
+  if(inv&&inv.no&&!inv.proof&&!inv.reprint&&(f==='a5'||f==='r80')){ const real=S.sales.find(x=>x.no===inv.no); if(real&&real.paper!==f){ real.paper=f; try{ persist() }catch(e){} } }
   if(inv&&inv.no&&!inv.proof){
     const k=[inv.no,f,inv.reprint?'re':'',inv.copyNo||''].join('|'), now=Date.now();
     for(const [x,t] of billSentLately) if(now-t>BILL_SENT_WITHIN_MS) billSentLately.delete(x);
