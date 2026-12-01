@@ -227,9 +227,13 @@
     m.forEach(function (x) { var s = JSON.stringify(x); if (extra[s]) { extra[s]--; res.push(x); } });
     return res;
   }
-  function merge3(b, m, t, deep) {
+  // figures that are set, not counted: two tills changing one price must not add the two changes together
+  // (100 made 120 on both tills came out as 140) — this till's figure stands (1 Dec 2026)
+  var SET_KEYS = { mrp: 1, cost: 1, retail: 1, wholesale: 1, priceA: 1, priceB: 1, priceC: 1, webPrice: 1, price: 1, min: 1, limit: 1, warrantyMonths: 1 };
+  function merge3(b, m, t, deep, key) {
     if (same(m, b)) return t;
     if (same(t, b)) return m;
+    if (key && SET_KEYS[key] === 1 && typeof m === 'number' && typeof t === 'number') return m;
     // the same books on both sides: nothing to put together (a save that went through twice)
     if (!deep && same(m, t)) return m;
     // a number both sides moved (stock, a balance, a counter): both moves — even when they moved it
@@ -245,7 +249,7 @@
         if (!inM && !inT) return;
         if (!inM) { if (inB && same(t[key], bo[key])) return; o[key] = t[key]; return; }
         if (!inT) { if (inB && same(m[key], bo[key])) return; o[key] = m[key]; return; }
-        o[key] = merge3(bo[key], m[key], t[key], true);
+        o[key] = merge3(bo[key], m[key], t[key], true, key);
       });
       return o;
     }
