@@ -31,6 +31,7 @@ import presenceRoutes from './routes/presence.js';
 import camRoutes from './routes/cams.js';
 import custRoutes from './routes/customer.js';
 import aiRoutes from './routes/ai.js';
+import colourRoutes from './routes/colour.js';
 import alexaRoutes from './routes/alexa.js';
 import maintenanceRoutes from './routes/maintenance.js';
 import dueRoutes from './routes/dues.js';
@@ -90,6 +91,7 @@ app.use('/api/alexa', alexaRoutes);
 // the customer's own page: what they owe, bill by bill, and a way to say they have paid
 app.use('/api/my', custRoutes);
 app.use('/api/ai', aiRoutes);
+app.use('/api/colour', colourRoutes);      // the Colour Studio page: the designer's answers
 // day sheets the Shift Board publishes (on Vercel these live in /tmp, so only until the function is recycled)
 app.use('/reports', express.static(reportsDir));
 
@@ -103,6 +105,7 @@ if (!process.env.VERCEL && fs.existsSync(appDir)) {
   // the front page is the new design (8 Nov 2026); the page it replaced stays at /classic
   app.get('/', fresh, (_req, res) => res.sendFile(path.join(appDir, 'store.html')));
   app.get(['/classic', '/classic/'], fresh, (_req, res) => res.sendFile(path.join(appDir, 'shop.html')));
+  app.get(['/colours', '/colours/', '/colors', '/colors/'], fresh, (_req, res) => res.sendFile(path.join(appDir, 'colours.html')));   // the Colour Studio (1 Dec 2026)
   // /shelf: the same app, opening on the product pictures for the tablet (15 Nov 2026)
   app.get(['/pos', '/pos/', '/shelf', '/shelf/'], fresh, (_req, res) => res.sendFile(path.join(appDir, 'index.html')));
   app.get(['/shift', '/shift/'], fresh, (_req, res) => res.sendFile(path.join(appDir, 'shift.html')));

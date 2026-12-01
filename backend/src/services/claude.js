@@ -43,24 +43,24 @@ const fail = (status, message, code) => Object.assign(new Error(message), { stat
  * @param {{system:string, messages:Array<{role:string,content:string}>, maxTokens?:number, temperature?:number}} o
  * @returns {Promise<{text:string, model:string, usage:object}>}
  */
-export async function askClaude({ system, messages, maxTokens = 1000, temperature = 0.2 }) {
+export async function askClaude({ system, messages, maxTokens = 1000, temperature = 0.2, model: asked, effort = 'medium', budgetMs = BUDGET_MS }) {
   if (!aiReady()) throw fail(503, 'Claude is not connected yet — the shop has to put its key in first.', 'no-key');
 
-  const model = aiModel();
+  const model = String(asked || '').trim() || aiModel();      // a caller may name its own model (the colour page: COLOUR_AI_MODEL)
   const request = { model, max_tokens: maxTokens, system, messages };
   if (takesTemperature(model)) request.temperature = temperature;
   else if (thinkingCanBeOff(model)) request.thinking = { type: 'disabled' };
   else {
     request.max_tokens = Math.max(maxTokens, 8000);           // room for the thinking it always does
     // said, not left to the default (on Opus 5.5 that is medium): thorough enough for figures, inside 25 seconds
-    request.output_config = { effort: 'medium' };
+    request.output_config = { effort };
   }
   const headers = { 'content-type': 'application/json', 'anthropic-version': VERSION, 'x-api-key': aiKey() };
   if (aiWorkspace()) headers['anthropic-workspace-id'] = aiWorkspace();
   if (takesFallback(model)) { headers['anthropic-beta'] = 'server-side-fallback-2026-07-01'; request.fallbacks = 'default'; }
 
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), BUDGET_MS);
+  const timer = setTimeout(() => ctrl.abort(), budgetMs);
   let res;
   try {
     res = await fetch(API, { method: 'POST', signal: ctrl.signal, headers, body: JSON.stringify(request) });
@@ -88,5 +88,5 @@ export async function askClaude({ system, messages, maxTokens = 1000, temperatur
   const text = (body?.content || []).filter(c => c.type === 'text').map(c => c.text).join('').trim();
   if (!text) throw fail(502, 'Claude sent nothing back. Try asking again.', 'empty');
 
-  return { text, model: body.model || aiModel(), usage: body.usage || {} };
+  return { text, model: body.model || model, usage: body.usage || {} };
 }
