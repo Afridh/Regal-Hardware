@@ -30,9 +30,12 @@ const NAME = 'Updater Test Hinge ' + Date.now().toString(36).slice(-4);
 const otherModals = () => pg.evaluate(() => document.querySelectorAll('.modal').forEach(m => { if (!m.querySelector('.pu-box')) m.remove() }));
 await pg.evaluate(() => { document.querySelectorAll('.modal').forEach(m => m.remove()); const C = window.eval('CFG'); delete C.prodForm; window.eval('go')('inventory'); window.eval('render')() });
 await pg.evaluate(() => document.querySelector('[data-act="newProd"]').click()); await wait(400);
+// 1 Dec 2026: the one-screen form is what opens now (the owner picked it); the updater is a button on it
+{ const one = await pg.evaluate(() => !!document.querySelector('.pm-box.pm-one') && !document.querySelector('.pu-box')); ok(one, '"Add a product" opens the one-screen form');
+  await pg.evaluate(() => document.getElementById('puOn').click()); await wait(400) }
 const open = await pg.evaluate(() => { const S = window.eval('S'); const first = document.querySelector('#puList [data-pu]');
   return { box: !!document.querySelector('.pu-box'), rows: document.querySelectorAll('#puList [data-pu]').length, firstId: first && +first.dataset.pu, lastId: S.products[S.products.length - 1].id } });
-ok(open.box && open.rows > 3, '"Add a product" opens the updater, with the product records beside the form', JSON.stringify(open));
+ok(open.box && open.rows > 3, '"Updater view" on it opens the updater, with the product records beside the form', JSON.stringify(open));
 ok(open.firstId === open.lastId, 'the records list has the newest item on top');
 // add one
 await pg.type('#pname', NAME); await pg.type('#pretail', '450'); await pg.type('#pcost', '300'); await pg.type('#pmrp', '500');
