@@ -725,6 +725,12 @@ label{display:block;font-size:12px;color:var(--steel);margin-bottom:3px}
 .cpk-lim>span{display:flex;justify-content:space-between;font-size:12px;color:rgba(255,255,255,.7);margin-top:5px}
 .cpk-bills{margin-top:16px;background:rgba(0,0,0,.22);border-radius:14px;padding:6px 12px;flex:1;min-height:0;overflow:auto}
 .cpk-bills h4{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:rgba(255,255,255,.6);padding:8px 0 4px;margin:0}
+.bpk-a{background:none;border:0;padding:2px 4px;margin:-2px -4px;font:inherit;font-weight:700;color:inherit;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px;border-radius:5px;white-space:nowrap}
+.bpk-a:hover,.bpk-a:focus-visible{background:var(--tint-yellow);color:var(--ink);text-decoration:underline}.bpk-a.dim{font-weight:400;color:var(--steel)}
+.cpk-bl .bpk-a{font:800 14px Archivo,sans-serif}
+.modal.bpk{z-index:1200}.modal .box.bpk-box{max-width:860px;width:96%;padding:0;display:flex;flex-direction:column;max-height:94vh;overflow:hidden}
+.bpk-h{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}.bpk-b{display:flex;gap:6px;flex-wrap:wrap}
+.bpk-v{overflow:auto;padding:14px;background:var(--panel);display:flex;justify-content:center}.bpk-v .print{box-shadow:0 2px 10px rgba(0,0,0,.12);flex:none}
 .cpk-bl{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-top:1px solid rgba(255,255,255,.08);font-size:13.5px}
 .cpk-bl i{font-style:normal;font-size:11.5px;padding:2px 8px;border-radius:999px;margin-left:8px;font-weight:700}
 .cpk-bl i.old{background:#ff8a7a;color:#4a0d0a}.cpk-bl i.mid{background:#ffc35c;color:#4a2d00}.cpk-bl i.new{background:#7ee2a8;color:#073d20}
@@ -27325,6 +27331,21 @@ function adjustPurchaseModal(no,after){
 /* Ctrl+M: a credit customer's payment, from any screen (3 Nov 2026). The customer on the bill, or the one
    open on the Customers page, goes straight to their payment window; otherwise the ones who owe, the most
    first, to pick by name, mobile or code. */
+/* A bill looked at from the payment windows (1 Dec 2026, the owner: "in Ctrl+M want to be able to view the invoice by
+   clicking the invoice amount"). It opens over the window, which stays as it was; Esc or Close goes back to it. */
+function billPeek(no){
+  const inv=S.sales.find(x=>x.no===no); if(!inv) return toast('No such bill');
+  const back=document.activeElement;
+  const m=modal(`<div class="bpk-h"><div><h2 style="margin:0">Bill ${escM(inv.no)}</h2><div class="muted">${escM(inv.date||'')} · billed ${money2(inv.total)} · outstanding <b>${money2(Math.max(0,+inv.balance||0))}</b></div></div>
+    <div class="bpk-b"><button class="btn ghost sm" id="bpkS">Print small</button><button class="btn ghost sm" id="bpkL">Print large</button><button class="btn tape sm" id="bpkX">Close <i class="kbd">Esc</i></button></div></div>
+   <div class="bpk-v">${billHtml({...inv,reprint:true},'a5')}</div>`);
+  m.classList.add('bpk'); m.querySelector('.box').classList.add('bpk-box');
+  const shut=()=>{ m.remove(); try{ if(back&&document.body.contains(back)) back.focus() }catch(e){} };
+  m.querySelector('#bpkX').onclick=shut;
+  m.querySelector('#bpkS').onclick=()=>billPrintNow(no,'r80'); m.querySelector('#bpkL').onclick=()=>billPrintNow(no,'a5');
+  m.addEventListener('keydown',e=>{ e.stopPropagation(); if(e.key==='Escape'||e.key==='Enter'){ e.preventDefault(); shut() } },true);
+  m.querySelector('#bpkX').focus();
+}
 function credPayKey(){
   if(!allowed('receipts')&&!allowed('customers')) return toast('Taking customer payments is not on your sign-in');
   if(S.view==='pos'&&S.pos.customer&&S.pos.customer!==1&&C(S.pos.customer)) return custPayModal(S.pos.customer);
@@ -27361,7 +27382,7 @@ function credPayPick(){
     if(o<=0.005) return who+`<div class="cpk-none"><b>Nothing owing</b>${(c.advance||0)>0.005?`They have ${money2(c.advance)} with the shop already. `:''}A payment now is kept as their credit.<div class="cpk-go"><button class="pay" data-go="all">Take it as an advance<kbd>Enter</kbd></button></div></div>`;
     return who+`<div class="cpk-big"><small>Outstanding</small><div><em>Rs</em>${money2(o)}</div></div>
      ${c.limit>0?`<div class="cpk-lim"><div class="bar"><i class="${pct>=100?'over':pct>=80?'hi':''}" style="width:${pct}%"></i></div><span><span>${pct}% of their limit</span><span>limit Rs ${money2(c.limit)}</span></span></div>`:'<div class="cpk-lim"><span><span>no credit limit set</span></span></div>'}
-     <div class="cpk-bills"><h4>${bl.length} bill${bl.length===1?'':'s'} open · oldest first</h4>${bl.map(s=>{const d=age(s.date);return `<div class="cpk-bl"><span>${escM(s.no)} · ${day(s.date)}<i class="${tone(d)}">${ageW(d)}</i></span><b>${money2(s.balance)}</b></div>`}).join('')||'<div class="cpk-bl"><span>On the account, not on any one bill</span></div>'}</div>
+     <div class="cpk-bills"><h4>${bl.length} bill${bl.length===1?'':'s'} open · oldest first</h4>${bl.map(s=>{const d=age(s.date);return `<div class="cpk-bl"><span>${escM(s.no)} · ${day(s.date)}<i class="${tone(d)}">${ageW(d)}</i></span><button type="button" class="bpk-a" data-peek="${escM(s.no)}" title="See bill ${escM(s.no)}">${money2(s.balance)}</button></div>`}).join('')||'<div class="cpk-bl"><span>On the account, not on any one bill</span></div>'}</div>
      <div class="cpk-last">${lp?`Last paid Rs ${money2(lp.amount)} on ${day(lp.date)}`:'No payment from them yet'}</div>
      <div class="cpk-go"><button class="pay" data-go="all">Take payment<kbd>Enter</kbd></button>${bl.length>1?'<button class="pick" data-go="pick">Pick bills<kbd>F2</kbd></button>':''}</div>`;
   };
@@ -27376,6 +27397,7 @@ function credPayPick(){
     m.querySelector('#cpR').innerHTML=card(list[cur]);
     m.querySelectorAll('[data-i]').forEach(r=>{ r.onclick=()=>{ cur=+r.dataset.i; draw(); q.focus() }; r.ondblclick=()=>{ cur=+r.dataset.i; open(false) } });
     m.querySelectorAll('[data-go]').forEach(g=>g.onclick=()=>open(g.dataset.go==='pick'));
+    m.querySelectorAll('[data-peek]').forEach(b=>b.onclick=e=>{ e.stopPropagation(); billPeek(b.dataset.peek) });
     const on=m.querySelector('.cpk-row.on'); if(on&&on.scrollIntoView) on.scrollIntoView({block:'nearest'}) };
   q.oninput=()=>{ cur=0; draw() };
   q.onkeydown=e=>{ if(e.key==='ArrowDown'){ e.preventDefault(); cur=Math.min(list.length-1,cur+1); draw() }
@@ -27417,7 +27439,7 @@ function custPayModal(id,pre){
       <div class="pay-list"><table><tr><th></th><th>Invoice</th><th>Date</th><th class="n">Billed</th><th class="n">Outstanding</th><th></th></tr>
        ${list.map(s=>{const d=Math.round((today-new Date(s.date))/864e5);return `<tr class="${sel.has(s.no)?'on':''}"><td><input type="checkbox" data-pick="${s.no}" ${sel.has(s.no)?'checked':''} style="width:auto"></td>
         <td>${s.no}${(s.adjustments||[]).length?`<div class="muted">${s.adjustments.map(a=>ADJ_REASONS.find(r=>r[0]===a.why)[1].toLowerCase()+' '+fmt(a.amount)).join(', ')}</div>`:''}</td>
-        <td>${s.date}<div class="muted">${d}d</div></td><td class="n muted">${fmt(s.total)}</td><td class="n"><b>${fmt(s.balance)}</b></td>
+        <td>${s.date}<div class="muted">${d}d</div></td><td class="n"><button type="button" class="bpk-a dim" data-peek="${s.no}" title="See bill ${s.no}">${fmt(s.total)}</button></td><td class="n"><button type="button" class="bpk-a" data-peek="${s.no}" title="See bill ${s.no}">${fmt(s.balance)}</button></td>
         <td>${can('adjustInvoice')?`<button class="btn ghost sm" data-adj="${s.no}">Change</button>`:''}</td></tr>`}).join('')
         ||'<tr><td colspan="6" class="muted">Nothing outstanding — anything taken now is held as their credit.</td></tr>'}</table></div>
       <div class="pay-sum"><span>${sel.size?`${sel.size} ticked`:'All unpaid'}</span><b>${fmt(target())}</b></div>
@@ -27486,6 +27508,7 @@ function custPayModal(id,pre){
     const iq=g('#iq'); iq.oninput=ev=>{q=ev.target.value;draw(()=>{const n=g('#iq');n.focus();n.setSelectionRange(n.value.length,n.value.length)})};
     m.querySelectorAll('[data-pick]').forEach(cb=>cb.onchange=()=>{cb.checked?sel.add(cb.dataset.pick):sel.delete(cb.dataset.pick); typed=null; draw(()=>{ const r=g('#ra'); if(r){r.focus();r.select()} })});
     m.querySelectorAll('[data-adj]').forEach(b=>b.onclick=()=>adjustSaleModal(b.dataset.adj,()=>{sel.delete(b.dataset.adj);draw()}));
+    m.querySelectorAll('[data-peek]').forEach(b=>b.onclick=e=>{ e.stopPropagation(); billPeek(b.dataset.peek) });
     m.querySelectorAll('[data-pm]').forEach(b=>b.onclick=()=>start(b.dataset.pm));
     m.querySelectorAll('[data-full]').forEach(b=>b.onclick=()=>{ const el=g('#'+b.dataset.full); if(!el) return; el.value=left().toFixed(2); if(el.id==='ra') typed=el.value; el.focus(); el.select() });   // Pay it all: the amount is put in; Enter then takes it
     m.querySelectorAll('[data-px]').forEach(b=>b.onclick=()=>{ parts.splice(+b.dataset.px,1); draw(()=>{ const r=g('#ra'); if(r){r.focus();r.select()} }) });
