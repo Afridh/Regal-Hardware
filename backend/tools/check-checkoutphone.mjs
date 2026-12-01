@@ -52,6 +52,13 @@ for (const [n, W, H2, mob] of [['d', 1440, 900, false], ['m', 390, 844, true]]) 
   ok(st.code && !/Sign in with/.test(st.err), n + ': Enter in the mobile box texts the code (number typed ' + (n === 'd' ? 'with +94' : 'without the 0') + ')', st.err);
   ok(st.opening, n + ': the code box opens under it');
   await shot(pg, n + '-code');
+  // 1 Dec 2026: a wrong number can be put right after the code has gone
+  await pg.evaluate(() => document.getElementById('otpchange').click()); await wait(300);
+  const chg = await pg.evaluate(() => { const i = document.getElementById('fphone'); return { ro: i.readOnly, f: document.activeElement === i, code: !!document.getElementById('fcode') } });
+  ok(!chg.ro && chg.f && !chg.code, n + ': "Change the number" opens the mobile box again', JSON.stringify(chg));
+  await pg.evaluate(() => { const i = document.getElementById('fphone'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })) });
+  await pg.keyboard.type(n === 'd' ? '0775550101' : '0775550102'); await pg.keyboard.press('Enter'); await wait(1500);
+  st.msg = await pg.evaluate(() => document.getElementById('coform').innerText);
   const code = (st.msg.match(/code is (\d{6})/) || [])[1];
   await pg.click('#fcode'); await pg.keyboard.type(code || '000000'); await wait(1800);
   if (await pg.$('#fname')) { await pg.type('#fname', 'Phone Test ' + n); await pg.keyboard.press('Enter'); await wait(1500) }
