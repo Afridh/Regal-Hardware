@@ -59,6 +59,14 @@ const s2 = await E(id => window.eval('P')(id).retail, pid);
 ok(dialogs.some(d => /below the cost/.test(d)) && s2 === +(P0.cost - 1).toFixed(2), 'a selling price below cost asks, and is saved on yes', JSON.stringify([dialogs, s2]));
 await E((id, v) => { const p = window.eval('P')(id); p.retail = v; p.wholesale = v; p.mrp = v; p.tiers = [] }, pid, NEW);
 
+// 35 then / (or the \ key) in any price box takes 35% off the MRP (1 Dec 2026)
+await E(id => window.eval('productModal')(id, { pu: false }), pid); await wait(300);
+await setV('pmrp', 1000);
+await pg.click('#ppA'); await pg.keyboard.type('35'); await pg.keyboard.press('/'); await wait(150);
+await pg.click('#pweb'); await pg.keyboard.type('10'); await pg.keyboard.press('\\'); await wait(150);
+const pct = await E(() => [document.getElementById('ppA').value, document.getElementById('pweb').value]);
+ok(+pct[0] === 650 && +pct[1] === 900, '35/ in the category A box is the MRP less 35%; the backslash key does the same', JSON.stringify(pct));
+await E(() => document.querySelectorAll('.modal').forEach(m => m.remove()));
 // ---- the bill: the category picked there, and from the customer
 const till = await E((id) => { document.querySelectorAll('.modal').forEach(m => m.remove()); const S = window.eval('S');
   S.pos.lines = []; S.pos.customer = null; S.pos.level = null; S.view = 'pos'; window.eval('render')();
@@ -96,6 +104,10 @@ await pg.click(`#qpBody tr[data-id="${ids[0]}"] [data-qp="priceC"]`); await pg.k
 await E(i => document.querySelector(`#qpBody tr[data-id="${i}"] [data-qpw]`).click(), ids[0]); await wait(200);
 const q2 = await E(i => { const p = window.eval('P')(i); return { c: p.priceC, web: p.web } }, ids[0]);
 ok(q2.c === 77.5 && typeof q2.web === 'boolean', 'a category price and the online tick are saved from the sheet too', JSON.stringify(q2));
+{ const mrp = await E(i => window.eval('P')(i).mrp, ids[0]);
+  await pg.click(`#qpBody tr[data-id="${ids[0]}"] [data-qp="priceB"]`); await pg.keyboard.type('20'); await pg.keyboard.press('/'); await wait(150); await pg.keyboard.press('Enter'); await wait(300);
+  const got = await E(i => window.eval('P')(i).priceB, ids[0]);
+  ok(Math.abs(got - mrp * 0.8) < 0.006, 'Quick prices: 20/ then Enter saves the MRP less 20%', JSON.stringify([mrp, got])) }
 await shot('quick-prices');
 // someone whose price changes need approval: asked for, the price left alone, and told so
 const ap = await E(i => { const S = window.eval('S'), p = window.eval('P')(i), was = S.user.role, r0 = p.retail, n0 = (S.approvals || []).length;

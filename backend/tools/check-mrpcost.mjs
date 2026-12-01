@@ -27,7 +27,7 @@ for (const view of ['updater', 'simple']) {
   const order = await pg.evaluate(() => [...document.querySelectorAll('.pm-s-price .pm-g4 input')].map(i => i.id));
   ok(order.slice(0, 3).join() === 'pmrp,pcost,pretail', `${view}: MRP first, then cost, then selling price`, order.join());
   const x = await pg.evaluate(() => { const c = document.getElementById('pmOff'), r = c.getBoundingClientRect(); return { txt: c.innerText, seen: r.height > 0 } });
-  ok(/35\/ in Cost or Selling price/.test(x.txt) && x.seen, `${view}: a line says how`, x.txt);
+  ok(/35\/ in any price box/.test(x.txt) && x.seen, `${view}: a line says how`, x.txt);
   // the boxes in line: the same top, height and width, and the labels one line each
   const box = await pg.evaluate(() => ['pmrp', 'pcost', 'pretail', 'pwhole'].map(id => { const i = document.getElementById(id), r = i.getBoundingClientRect(), l = i.closest('.f').querySelector('label'), lr = l.getBoundingClientRect(); return { top: Math.round(r.top), h: Math.round(r.height), w: Math.round(r.width), lab: Math.round(lr.height), font: getComputedStyle(i).fontSize } }));
   ok(new Set(box.map(b => b.top)).size === 1 && new Set(box.map(b => b.h)).size === 1 && new Set(box.map(b => b.w)).size === 1 && new Set(box.map(b => b.font)).size === 1 && new Set(box.map(b => b.lab)).size === 1, `${view}: all four boxes in line, the same size`, JSON.stringify(box[0]));

@@ -29116,7 +29116,7 @@ function productModal(pid,opt){
      ${p&&(S.approvals||[]).some(a=>a.kind==='prodPrice'&&a.status==='pending'&&(a.data||{}).pid===p.id)?'<div class="pm-wait">A price change on this item is waiting for approval — the old prices stay until it is approved.</div>':''}
      ${needsApproval('prodPrice')?'<div class="pm-wait soft">Price changes you make are sent for approval first: the old price stays on the till until an admin approves.</div>':''}
      ${pu?'<div class="pu-marg" id="puMarg"></div>':''}
-     <div class="pm-off" id="pmOff">Discount off the MRP: type <b>35/</b> in Cost or Selling price to take 35% off.</div>
+     <div class="pm-off" id="pmOff">Discount off the MRP: type <b>35/</b> in any price box (cost, selling, wholesale, category, online) to take 35% off the MRP.</div>
      <div id="pmarg" class="pm-marg"></div>
     </section>
     <section class="pm-sec pm-s-codes"><div class="pm-st"><span class="pm-n">3</span>${one?'Product number':pu?'Item code / barcode':'Codes'}<span class="muted">${one?'one number for the bill, the label and the search':'scan or type any of them at the till'}</span></div>
@@ -29227,9 +29227,9 @@ function productModal(pid,opt){
   q('pmrp').addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.ctrlKey){ e.preventDefault(); q('pcost').focus() } });
   q('pcost').addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.ctrlKey){ e.preventDefault(); q('pretail').focus() } });
   // 35 then / in the cost or the selling price: the MRP less 35% (5 Nov 2026)
-  [['pcost','cost'],['pretail','selling price']].forEach(([id,what])=>q(id).addEventListener('keydown',e=>{
-    if(e.key!=='/') return; e.preventDefault();
-    const off=g(id), mrp=g('pmrp');
+  [['pcost','cost'],['pretail','selling price'],['pwhole','wholesale'],['ppA','category A price'],['ppB','category B price'],['ppC','category C price'],['pweb','online price']].forEach(([id,what])=>q(id).addEventListener('keydown',e=>{
+    if(e.key!=='/'&&e.key!=='\\') return; e.preventDefault();      // the / key, or the backslash key
+    let off=g(id); const mrp=g('pmrp'); if(!(off>0&&off<100)){ const v=String(q(id).value), w=String(q(id)._was||''); if(w&&v.length>w.length&&v.indexOf(w)===0&&+v.slice(w.length)>0) off=+v.slice(w.length) }
     if(!(mrp>0)){ q('pmrp').focus(); return toast('Put the MRP first, then 35/ takes 35% off it') }
     if(!(off>0&&off<100)) return toast('Type the percentage first, like 35/');
     q(id).value=(mrp*(1-off/100)).toFixed(2); q(id).dispatchEvent(new Event('input',{bubbles:true})); q(id).select();
@@ -29237,6 +29237,8 @@ function productModal(pid,opt){
   q('pretail').addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.ctrlKey){ e.preventDefault(); (q('pcost').value?q('psave'):q('pcost')).focus() } });
   m.addEventListener('keydown',e=>{ if(e.key==='Enter'&&e.ctrlKey){ e.preventDefault(); q('psave').click() } });
   m.addEventListener('input',e=>e.target.classList.remove('pm-bad'));
+  // 35/ typed on the end of a figure already in the box (1520 → 152035/): the figure the box held is remembered, and what was typed after it is the percentage
+  m.querySelectorAll('.pm-money input').forEach(i=>i.addEventListener('focus',()=>{ i._was=i.value }));
   const bad=(id,msg)=>{ const el=q(one&&(id==='pbar'||id==='pcode')?'pnum':id); if(el){ const d=el.closest('details'); if(d) d.open=true; el.classList.add('pm-bad'); el.focus() } return toast(msg) };
   if(!p) setTimeout(()=>q('pname').focus(),40);
   let again=false; const nx=q('pnext'); if(nx) nx.onclick=()=>{ again=true; q('psave').click(); again=false };
@@ -31294,7 +31296,7 @@ function prodPriceSet(p,ch,why){
 function quickPrices(){
   if(String((S.user||{}).role||'').toLowerCase()==='salesman') return toast('Changing prices is not open to Salesman');
   const ask=needsApproval('prodPrice');
-  const m=modal(`<div class="pm-head pu-head"><div><h2>Quick prices</h2><div class="pm-sub">Type the new price and press <b>Enter</b> — it is saved at once and the cursor moves to the next item. ↑ ↓ move between items, Tab moves across.</div></div>
+  const m=modal(`<div class="pm-head pu-head"><div><h2>Quick prices</h2><div class="pm-sub">Type the new price and press <b>Enter</b> — it is saved at once and the cursor moves to the next item. ↑ ↓ move between items, Tab moves across. <b>35/</b> takes 35% off the MRP.</div></div>
      <button type="button" class="pu-x" style="margin-left:auto" data-act="closeModal" title="Close (Esc)">✕</button></div>
     <div class="qp-bar"><input id="qpQ" placeholder="Find an item — name, number, barcode, category…" autocomplete="off"><span class="muted" id="qpCount"></span><span class="qp-say" id="qpSay">${ask?'Your price changes are sent to an admin for approval':''}</span></div>
     <div class="qp-wrap"><table class="qp-t"><thead><tr><th>No.</th><th>Item</th><th class="n">MRP</th><th class="n">Cost</th><th class="n">Selling price</th><th class="n">Wholesale</th><th class="n">Cat. A</th><th class="n">Cat. B</th><th class="n">Cat. C</th><th class="n">Online price</th><th title="Shown on the online shop">Online</th></tr></thead><tbody id="qpBody"></tbody></table></div>
@@ -31340,6 +31342,12 @@ function quickPrices(){
     if(e.key==='Enter'||e.key==='ArrowDown'||e.key==='ArrowUp'){ e.preventDefault(); e.stopPropagation();
       if(el.value!==el._was){ if(!commit(el)){ el._was=el.value; el.select(); return } el._was=el.value }
       go(e.key==='ArrowUp'?-1:1) }
+    else if(e.key==='/'||e.key==='\\'){ e.preventDefault();                       // 35 then / : the MRP less 35% (1 Dec 2026, the owner asked for it in every price box)
+      if(el.dataset.qp==='mrp') return toast('The percentage comes off the MRP — type it in one of the other price boxes');
+      const p=P(+el.closest('tr').dataset.id), off=parseFloat(el.value), w=pend(p), mrp='mrp' in w?+w.mrp:+p.mrp||0;
+      if(!(mrp>0)) return toast('Put the MRP first, then 35/ takes 35% off it');
+      if(!(off>0&&off<100)) return toast('Type the percentage first, like 35/');
+      el.value=(mrp*(1-off/100)).toFixed(2); el.select(); toast(`${off}% off MRP ${money2(mrp)}: ${QP_NAME[el.dataset.qp]} ${money2(+el.value)} — press Enter to save`) }
     else if(e.key==='Escape'&&el.value!==el._was){ e.preventDefault(); e.stopPropagation(); el.value=el._was; el.select() } });
   q('qpQ').addEventListener('input',draw);
   q('qpQ').addEventListener('keydown',e=>{ if(e.key==='Enter'||e.key==='ArrowDown'){ e.preventDefault(); e.stopPropagation(); const t=body.querySelector('[data-qp="retail"]'); if(t) t.focus() } });
