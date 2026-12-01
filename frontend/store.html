@@ -259,6 +259,11 @@ img{display:block;max-width:100%}
 .vars{display:flex;flex-wrap:wrap;gap:8px}
 .var{display:inline-flex;align-items:center;gap:9px;min-height:44px;padding:6px 16px;border-radius:999px;border:1px solid var(--line);background:#fff;font-weight:500;transition:border-color .2s}
 .var:hover{border-color:var(--ink2)}
+.var small{font-weight:500;color:var(--mut);font-size:13px}
+.opt.need h3 span{color:var(--red);font-weight:600}.opt.need .var{border-color:var(--red)}.opt.need{animation:optNeed .45s ease}
+@keyframes optNeed{0%,100%{transform:none}25%{transform:translateX(-5px)}75%{transform:translateX(5px)}}
+@media (prefers-reduced-motion:reduce){.opt.need{animation:none}}
+.cl small.lopt{display:block;font-weight:600;color:var(--ink2)}
 .var[aria-pressed=true]{border:2px solid var(--ink2);padding:5px 15px}
 .var .dot{width:22px;height:22px;margin-left:-6px}
 .buyrow{display:flex;gap:10px;margin-top:26px}
@@ -626,19 +631,28 @@ function stand(p,big){return '<div class="stand'+(big?' big':'')+'">'+MARK+'<b>'
 function pic(p,big){return p.pic?'<img loading="lazy" src="'+esc(p.pic)+'" alt="" onerror="this.onerror=null;this.removeAttribute(\'src\');this.className=\'nopic\'">':stand(p,big)}
 
 /* ---------------- basket ---------------- */
-var cart=ls.get('cart',[]).map(function(l){return {pid:l.pid,qty:Math.max(1,+l.qty||1)}});
-function saveCart(){ls.set('cart',cart.map(function(l){return {pid:l.pid,qty:l.qty,sel:true}}))}
-function lineOf(l){var p=byId[String(l.pid)],each=priceFor(p,l.qty);return {p:p,each:each,total:each*l.qty}}
+/* 1 Dec 2026, the owner asked: some products have sizes and colours. The one picked rides on the basket line. */
+var cart=ls.get('cart',[]).map(function(l){return {pid:l.pid,qty:Math.max(1,+l.qty||1),size:l.size||'',colour:l.colour||''}});
+function saveCart(){ls.set('cart',cart.map(function(l){return {pid:l.pid,qty:l.qty,size:l.size||'',colour:l.colour||'',sel:true}}))}
+function hasOpts(p){return !!(p&&((p.sizes&&p.sizes.length)||(p.colours&&p.colours.length)))}
+function sizePrice(p,size){var s=size&&(p.sizes||[]).filter(function(x){return x.n===size})[0];return s&&+s.price>0?+s.price:0}
+function eachFor(p,qty,size){return sizePrice(p,size)||priceFor(p,qty)}
+function optText(l){return [l.size?'Size '+l.size:'',l.colour||''].filter(Boolean).join(' · ')}
+function sendLines(){return cart.map(function(l){return {pid:l.pid,qty:l.qty,size:l.size||'',colour:l.colour||''}})}
+function lineOf(l){var p=byId[String(l.pid)],each=eachFor(p,l.qty,l.size);return {p:p,each:each,total:each*l.qty}}
 function goods(){return cart.reduce(function(a,l){return byId[String(l.pid)]?a+lineOf(l).total:a},0)}
 function items(){return cart.reduce(function(a,l){return a+l.qty},0)}
-function add(pid,qty,from){
+function add(pid,qty,from,opt){
   var p=byId[String(pid)];if(!p)return;
+  opt=opt||{};
+  if(hasOpts(p)&&((p.sizes&&p.sizes.length&&!opt.size)||(p.colours&&p.colours.length&&!opt.colour))){location.hash='#/p/'+p.id;toast('Choose '+(p.sizes&&p.sizes.length&&!opt.size?'a size':'a colour')+' first');return false}
   if(p.webOnly){window.open(waLink('Hello '+SH().name+', I would like to order '+p.title),'_blank','noopener');return}
   qty=Math.max(1,Math.min(999,qty||1));
-  var l=cart.find(function(x){return String(x.pid)===String(pid)});
-  if(l)l.qty=Math.min(999,l.qty+qty);else cart.push({pid:p.id,qty:qty});
+  var sz=opt.size||'',co=opt.colour||'';
+  var l=cart.find(function(x){return String(x.pid)===String(pid)&&(x.size||'')===sz&&(x.colour||'')===co});
+  if(l)l.qty=Math.min(999,l.qty+qty);else cart.push({pid:p.id,qty:qty,size:sz,colour:co});
   saveCart();drawCart();badge();fly(from,function(){badge(true)});buzz();
-  toast(qty+' × '+p.title+' added');
+  toast(qty+' × '+p.title+(optText({size:sz,colour:co})?' ('+optText({size:sz,colour:co})+')':'')+' added');return true;
 }
 function setQty(i,q){if(q<1)cart.splice(i,1);else cart[i].qty=Math.min(999,q);saveCart();badge();drawCart();if(route().name==='checkout'){quote=null;render();askQuote()}}   // the basket changed: the total is asked for again
 function badge(bump){var n=items();$('#cartn').textContent=n;var t=$('#tcartn');t.textContent=n;t.hidden=!n;
@@ -652,7 +666,7 @@ function drawCart(){
     dl.innerHTML='<div class="dempty"><svg viewBox="0 0 24 24"><path d="M5.2 5H21l-1.8 9.1A2 2 0 0 1 17.2 16H8.1a2 2 0 0 1-2-1.6L4.2 3H1"/><circle cx="8" cy="20" r="1.5"/><circle cx="17" cy="20" r="1.5"/></svg><b style="color:var(--ink2);font-size:17px">Your basket is empty</b><span>Search above or start with a department.</span><a class="btn ink" href="#/shop" data-close>Start shopping</a></div>';
     df.innerHTML='';return;
   }
-  dl.innerHTML=cart.map(function(l,i){if(!byId[String(l.pid)])return '';var o=lineOf(l);return '<div class="cl" style="--i:'+i+'"><div class="clp">'+pic(o.p)+'</div><div><a href="#/p/'+o.p.id+'" data-close>'+esc(o.p.title)+'</a><small class="money">'+rs(o.each)+(o.p.unit?' per '+esc(o.p.unit.toLowerCase()):' each')+'</small></div><div class="lr"><b class="money">'+rs(o.total)+'</b>'+qtyBox(l.qty,'data-ci="'+i+'"',true)+'<button class="rm" type="button" data-rm="'+i+'">Remove</button></div></div>'}).join('');
+  dl.innerHTML=cart.map(function(l,i){if(!byId[String(l.pid)])return '';var o=lineOf(l);return '<div class="cl" style="--i:'+i+'"><div class="clp">'+pic(o.p)+'</div><div><a href="#/p/'+o.p.id+'" data-close>'+esc(o.p.title)+'</a>'+(optText(l)?'<small class="lopt">'+esc(optText(l))+'</small>':'')+'<small class="money">'+rs(o.each)+(o.p.unit?' per '+esc(o.p.unit.toLowerCase()):' each')+'</small></div><div class="lr"><b class="money">'+rs(o.total)+'</b>'+qtyBox(l.qty,'data-ci="'+i+'"',true)+'<button class="rm" type="button" data-rm="'+i+'">Remove</button></div></div>'}).join('');
   var g=goods(),min=+S0().minOrder||0,short=Math.max(0,min-g);
   df.innerHTML='<div class="sumrow"><span>Goods ('+items()+' item'+(items()===1?'':'s')+')</span><b class="money">'+rs(g)+'</b></div>'+
     '<div class="sumrow"><span>Delivery</span><span>'+esc(delLine())+'</span></div>'+
@@ -731,7 +745,7 @@ function card(p){
 }
 document.addEventListener('click',function(e){
   var b=e.target.closest('[data-add]');if(!b)return;
-  var cd=b.closest('.card');add(b.dataset.add,1,cd&&cd.querySelector('.im img,.im .stand'));
+  var cd=b.closest('.card');if(add(b.dataset.add,1,cd&&cd.querySelector('.im img,.im .stand'))===false)return;
   b.classList.add('done');b.innerHTML=ICON.ok;clearTimeout(b._t);b._t=setTimeout(function(){b.classList.remove('done');b.innerHTML=ICON.plus},1400);
 });
 function deptNav(){$('#dnav').innerHTML='<a href="#/shop" data-d="">All products</a>'+DEPTS().filter(function(d){return d!=='Others'||count(function(p){return p.dept===d})}).map(function(d){return '<a href="#/shop?d='+slug(d)+'" data-d="'+slug(d)+'">'+esc(d)+'</a>'}).join('')}
@@ -954,6 +968,8 @@ function pProduct(r){
    '<div class="info"><span class="lab br">'+esc(p.brand?p.brand+' · ':'')+esc(nice(p.cat))+'</span><h1 class="disp">'+esc(p.title)+'</h1>'+
      '<div class="price"><b class="money" id="pprice">'+rs(p.price)+'</b>'+(p.unit?'<span class="muted">per '+esc(p.unit.toLowerCase())+'</span>':'')+(save?'<s class="money muted">'+rs(p.mrp)+'</s><span class="tag" style="background:#e3f5ea;color:#17613a">You save '+rs(save)+'</span>':'')+stock+'</div>'+
      (p.tiers&&p.tiers.length?'<div class="opt"><h3>Buy more, pay less</h3><div class="vars">'+p.tiers.slice().sort(function(a,b){return a.min-b.min}).map(function(t){return '<span class="var" style="cursor:default">'+esc(t.min)+' or more: <b class="money" style="margin-left:6px">'+rs(t.price)+'</b></span>'}).join('')+'</div></div>':'')+
+     (p.sizes&&p.sizes.length?'<div class="opt" id="osize"><h3>Size <span id="osizev">— choose one</span></h3><div class="vars">'+p.sizes.map(function(s){return '<button type="button" class="var" data-size="'+esc(s.n)+'" aria-pressed="false">'+esc(s.n)+(+s.price>0&&+s.price!==+p.price?'<small class="money">'+rs(s.price)+'</small>':'')+'</button>'}).join('')+'</div></div>':'')+
+     (p.colours&&p.colours.length?'<div class="opt" id="ocol"><h3>Colour <span id="ocolv">— choose one</span></h3><div class="vars">'+p.colours.map(function(c){return '<button type="button" class="var" data-colour="'+esc(c)+'" aria-pressed="false">'+esc(c)+'</button>'}).join('')+'</div></div>':'')+
      (p.desc?'<p class="pdesc">'+esc(p.desc)+'</p>':'')+
      (out?'<a class="btn red wide" style="margin-top:26px;min-height:52px" href="'+waLink('Hello '+SH().name+', when will you have '+p.title+' ('+p.code+')?')+'" target="_blank" rel="noopener">'+ICON.wa+'Ask when it is back</a>':
      '<div class="buyrow">'+qtyBox(1,'id="pqty"')+'<button class="btn red" id="padd" type="button">Add to basket</button></div>')+
@@ -971,10 +987,22 @@ function productAfter(r){
   var p=byId[String(r.id)];if(!p)return;
   document.title=p.title+' | '+SH().name;
   var qb=$('#pqty');if(!qb)return;var qi=$('input',qb);
-  var price=function(){var q=Math.max(1,parseInt(qi.value,10)||1);$('#pprice').textContent=rs(priceFor(p,q))};
+  var pick={size:(p.sizes&&p.sizes.length===1)?p.sizes[0].n:'',colour:(p.colours&&p.colours.length===1)?p.colours[0]:''};
+  var price=function(){var q=Math.max(1,parseInt(qi.value,10)||1);$('#pprice').textContent=rs(eachFor(p,q,pick.size))};
+  var drawPick=function(){
+    Array.prototype.forEach.call(document.querySelectorAll('#osize [data-size]'),function(b){b.setAttribute('aria-pressed',b.dataset.size===pick.size?'true':'false')});
+    Array.prototype.forEach.call(document.querySelectorAll('#ocol [data-colour]'),function(b){b.setAttribute('aria-pressed',b.dataset.colour===pick.colour?'true':'false')});
+    var a=$('#osizev');if(a)a.textContent=pick.size?'— '+pick.size:'— choose one';var c=$('#ocolv');if(c)c.textContent=pick.colour?'— '+pick.colour:'— choose one';price()};
+  var info=qb.closest('.info');
+  if(info)info.addEventListener('click',function(e){var s=e.target.closest('[data-size]'),c=e.target.closest('[data-colour]');
+    if(s){pick.size=s.dataset.size;$('#osize').classList.remove('need');drawPick()}else if(c){pick.colour=c.dataset.colour;$('#ocol').classList.remove('need');drawPick()}});
+  if(hasOpts(p))drawPick();
   qb.addEventListener('click',function(e){var d=e.target.closest('[data-d]');if(!d)return;qi.value=Math.max(1,Math.min(999,(parseInt(qi.value,10)||1)+(+d.dataset.d)));bumpEl(qi);price()});
   qi.addEventListener('change',function(){qi.value=Math.max(1,Math.min(999,parseInt(qi.value,10)||1));price()});
-  $('#padd').onclick=function(){var b=this;add(p.id,parseInt(qi.value,10)||1,$('#pimg'));b.classList.add('ok');b.innerHTML=ICON.ok+'Added to basket';clearTimeout(b._t);b._t=setTimeout(function(){b.classList.remove('ok');b.textContent='Add to basket'},1600)};
+  $('#padd').onclick=function(){var b=this;
+    var needS=p.sizes&&p.sizes.length&&!pick.size,needC=p.colours&&p.colours.length&&!pick.colour;
+    if(needS||needC){var g=$(needS?'#osize':'#ocol');g.classList.remove('need');void g.offsetWidth;g.classList.add('need');if(g.scrollIntoView)g.scrollIntoView({block:'center',behavior:reduce?'auto':'smooth'});toast('Choose '+(needS?'a size':'a colour')+' first');return}
+    add(p.id,parseInt(qi.value,10)||1,$('#pimg'),pick);b.classList.add('ok');b.innerHTML=ICON.ok+'Added to basket';clearTimeout(b._t);b._t=setTimeout(function(){b.classList.remove('ok');b.textContent='Add to basket'},1600)};
 }
 
 /* ---------------- checkout ---------------- */
@@ -988,7 +1016,7 @@ function signedIn(){return !!ls.get('token','')}
 function mobileOf(v){var d=String(v||'').replace(/\D/g,'').replace(/^0094/,'').replace(/^94(?=7\d{8}$)/,'');if(/^7\d{8}$/.test(d))d='0'+d;return /^07\d{8}$/.test(d)?d:''}
 async function askQuote(){
   var mine=++quoteAt;quoteBusy=true;
-  try{var j=await api('/quote',{method:'POST',body:{lines:cart.map(function(l){return {pid:l.pid,qty:l.qty}}),deliver:form.how==='deliver',zone:form.zone||'',code:form.code||''}});if(mine!==quoteAt)return;quote=j}catch(e){quote=null}
+  try{var j=await api('/quote',{method:'POST',body:{lines:sendLines(),deliver:form.how==='deliver',zone:form.zone||'',code:form.code||''}});if(mine!==quoteAt)return;quote=j}catch(e){quote=null}
   quoteBusy=false;
   if(route().name==='checkout'){var y=scrollY;render();scrollTo(0,y)}   // render keeps the box being typed in
 }
@@ -1015,7 +1043,7 @@ function pCheckout(){
    '<div class="box"><h2><i>3</i>How you will pay</h2><div class="pick">'+P.map(function(o){return '<label><input type="radio" name="pay" value="'+o[0]+'"'+(form.pay===o[0]?' checked':'')+'><div><b>'+o[1]+'</b><span>'+o[2]+'</span></div></label>'}).join('')+'</div>'+
      (s.payNote?'<div class="note" style="margin-top:8px">'+esc(s.payNote)+'</div>':'')+
      '<div class="two" style="margin-top:16px"><div class="fl"><label for="fpromo">Discount code <span style="font-weight:400;color:var(--mut)">(if you have one)</span></label><input id="fpromo" name="code" value="'+esc(form.code)+'" autocapitalize="characters"><span class="err" id="epromo">'+esc(q.why||'')+'</span></div><div class="fl"><label for="fnote">Anything we should know? <span style="font-weight:400;color:var(--mut)">(optional)</span></label><input id="fnote" name="note" value="'+esc(form.note)+'" placeholder="Call after 5pm, leave with the site supervisor…"></div></div></div>'+
-  '</div><div class="osum"><div class="box"><h2>Your order</h2>'+cart.map(function(l){if(!byId[String(l.pid)])return '';var o=lineOf(l);return '<div class="cl"><div class="clp">'+pic(o.p)+'</div><div><a href="#/p/'+o.p.id+'">'+esc(o.p.title)+'</a><small class="money">'+l.qty+' × '+rs(o.each)+'</small></div><b class="money">'+rs(o.total)+'</b></div>'}).join('')+
+  '</div><div class="osum"><div class="box"><h2>Your order</h2>'+cart.map(function(l){if(!byId[String(l.pid)])return '';var o=lineOf(l);return '<div class="cl"><div class="clp">'+pic(o.p)+'</div><div><a href="#/p/'+o.p.id+'">'+esc(o.p.title)+'</a>'+(optText(l)?'<small class="lopt">'+esc(optText(l))+'</small>':'')+'<small class="money">'+l.qty+' × '+rs(o.each)+'</small></div><b class="money">'+rs(o.total)+'</b></div>'}).join('')+
     '<div style="margin-top:14px"><div class="sumrow"><span>Goods</span><b class="money">'+rs(q.goods!=null?q.goods:g)+'</b></div>'+(off?'<div class="sumrow"><span>Discount'+(q.code?' ('+esc(q.code)+')':'')+'</span><span class="money">− '+rs(off)+'</span></div>':'')+'<div class="sumrow"><span>Delivery</span><span class="money">'+(form.how==='collect'?'Free (collect)':'Told once confirmed')+'</span></div><div class="sumrow big"><span>Total</span><span class="money">'+rs(total)+'</span></div>'+(form.how==='collect'?'':'<p class="muted" style="margin:8px 0 0;font-size:13px">The shop will contact you once the order is confirmed for the delivery charge.</p>')+'</div>'+
     (short?'<div class="note" style="color:var(--red);margin-top:8px">Add '+rs(short)+' more. The smallest online order is '+rs(min)+'.</div>':'')+
     (closed?'<div class="note" style="color:var(--red);margin-top:8px">The shop is not taking online orders just now.</div>':'')+
@@ -1069,7 +1097,7 @@ function checkoutAfter(){
     if(form.how==='deliver'&&String(form.addr).trim().length<6)return errAt('eaddr','Please give the delivery address.','faddr');
     var pb=$('#placeb');pb.disabled=true;pb.classList.add('busy');pb.innerHTML='<span class="spin"></span>Sending your order…';
     try{
-      var j=await api('/order',{method:'POST',body:{lines:cart.map(function(l){return {pid:l.pid,qty:l.qty}}),deliver:form.how==='deliver',zone:form.zone||'',address:form.how==='deliver'?form.addr:'',note:form.note||'',pay:form.pay,code:form.code||''}});
+      var j=await api('/order',{method:'POST',body:{lines:sendLines(),deliver:form.how==='deliver',zone:form.zone||'',address:form.how==='deliver'?form.addr:'',note:form.note||'',pay:form.pay,code:form.code||''}});
       window.__last={no:j.no,total:j.total,del:j.del,off:j.off,how:form.how,addr:form.addr,pay:form.pay,name:who.name,phone:who.phone};
       ls.set('lastOrder',{no:j.no,phone:who.phone});
       cart=[];saveCart();badge();drawCart();form.note='';form.code='';quote=null;quoteAt=0;location.hash='#/done';

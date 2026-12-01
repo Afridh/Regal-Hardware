@@ -108,6 +108,9 @@ function catalogOf(data, pending = [], media = {}) {
     mrp: +p.mrp || 0, price: +(+p.webPrice > 0 ? p.webPrice : (w.level === 'wholesale' ? p.wholesale : p.retail)) || 0,
     ownPrice: +p.webPrice > 0 || undefined,
     stock: tracked ? Math.max(0, (+p.stock || 0) - (held[p.id] || 0)) : null,
+    // sizes and colours the customer picks from on the website (1 Dec 2026); a size may carry a price of its own
+    sizes: Array.isArray(p.sizes) && p.sizes.length ? p.sizes.filter(s => s && s.n).map(s => ({ n: String(s.n), price: +s.price > 0 ? +s.price : 0 })) : undefined,
+    colours: Array.isArray(p.colours) && p.colours.length ? p.colours.map(String).filter(Boolean) : undefined,
     img: pic('p:' + p.id), desc: p.desc || '', warranty: +p.warrantyMonths || 0, sold: sold[p.id] || 0, featured: p.featured === true,
     // an item priced for the site does not take the counter's quantity breaks: a break set
     // for the counter could otherwise undercut the price put up for the site
@@ -330,7 +333,8 @@ r.delete('/media/:key', regalAuth, asyncHandler(async (req, res) => {
    and mobile, or the courier and its tracking number, as the till set them when it went out. */
 const namedLines = (lines, S) => (lines || []).map(l => {
   const p = (S?.products || []).find(x => String(x.id) === String(l.pid));
-  return { ...l, name: l.name || p?.name || 'Item', unit: l.unit || p?.unit || '' };
+  const opt = [l.size ? 'Size ' + l.size : '', l.colour || ''].filter(Boolean).join(', ');
+  return { ...l, name: (l.name || p?.name || 'Item') + (opt ? ' (' + opt + ')' : ''), unit: l.unit || p?.unit || '' };
 });
 const evView = (evs) => (evs || []).map(e => ({ by: e.by || e.who || '', at: e.at || '', what: e.what || e.text || '' }));
 const shipView = (b) => { const s = b?.ship; if (!s || !s.mode) return null;
@@ -489,7 +493,11 @@ function promoOn(data, code, goods, used = 0) {
 
 /* The price of a line, with the quantity breaks the catalogue shows (10 or more at a lower price): the page has always
    shown them, and the order now charges them too, so the total on the screen is the total on the order (8 Nov 2026). */
-const linePrice = (p, qty) => { let pr = +p.price || 0; for (const t of (p.tiers || [])) if (qty >= +t.min && +t.price > 0 && +t.price < pr) pr = +t.price; return pr; };
+const linePrice = (p, qty, size) => { const sz = size ? (p.sizes || []).find(s => s.n === size) : null; if (sz && sz.price > 0) return sz.price;   // a size with its own price is that price
+  let pr = +p.price || 0; for (const t of (p.tiers || [])) if (qty >= +t.min && +t.price > 0 && +t.price < pr) pr = +t.price; return pr; };
+// the size and colour asked for, if the product has them: anything else is not taken
+const lineOpt = (p, l) => { const size = (p.sizes || []).find(s => s.n === String(l.size || '')), colour = (p.colours || []).find(c => c === String(l.colour || ''));
+  return { size: size ? size.n : '', colour: colour || '' }; };
 
 /** What a basket comes to: the goods, the delivery for the zone chosen, and any code. */
 r.post('/quote', optionalAuth, asyncHandler(async (req, res) => {
@@ -500,7 +508,7 @@ r.post('/quote', optionalAuth, asyncHandler(async (req, res) => {
   let goods = 0;
   for (const l of (req.body?.lines || [])) {
     const p = byId.get(+l.pid), qty = +l.qty;
-    if (p && qty > 0) goods += qty * linePrice(p, qty);
+    if (p && qty > 0) goods += qty * linePrice(p, qty, lineOpt(p, l).size);
   }
   goods = round2(goods);
   const deliver = !!req.body?.deliver;
@@ -524,7 +532,10 @@ r.post('/order', shopAuth, asyncHandler(async (req, res) => {
   for (const l of (req.body?.lines || [])) {
     const p = byId.get(+l.pid); const qty = +l.qty;
     if (!p || !(qty > 0)) continue;
-    lines.push({ pid: p.id, qty, price: linePrice(p, qty), name: p.name, unit: p.unit });
+    const opt = lineOpt(p, l);
+    if ((p.sizes || []).length && !opt.size) throw new HttpError(400, `Please choose a size for ${p.name}`);
+    if ((p.colours || []).length && !opt.colour) throw new HttpError(400, `Please choose a colour for ${p.name}`);
+    lines.push({ pid: p.id, qty, price: linePrice(p, qty, opt.size), name: p.name, unit: p.unit, ...(opt.size ? { size: opt.size } : {}), ...(opt.colour ? { colour: opt.colour } : {}) });
   }
   if (!lines.length) throw new HttpError(400, 'The basket is empty');
   const goods = round2(lines.reduce((a, l) => a + l.qty * l.price, 0));
@@ -555,7 +566,7 @@ r.post('/order', shopAuth, asyncHandler(async (req, res) => {
   const no = 'ONL-' + String(id).padStart(5, '0');
   const order = {
     date: localDate(), time: localTime(),
-    lines: lines.map(l => ({ pid: l.pid, qty: l.qty, price: l.price })),
+    lines: lines.map(l => ({ pid: l.pid, qty: l.qty, price: l.price, ...(l.size ? { size: l.size } : {}), ...(l.colour ? { colour: l.colour } : {}) })),
     del, goods, off: promo.off || 0, code: promo.code || '',
     zone: zone ? zone.name : '', total: round2(Math.max(0, goods - (promo.off || 0)) + del),
     deliver, address, pay: req.body?.pay || '',

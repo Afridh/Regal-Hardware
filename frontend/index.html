@@ -610,6 +610,8 @@ label{display:block;font-size:12px;color:var(--steel);margin-bottom:3px}
 .pm-onl-t{grid-column:1/-1;font-family:Archivo,sans-serif;font-weight:700;font-size:13px;margin-bottom:6px}
 .pm-sw{display:inline-flex;border:1.5px solid var(--ink);border-radius:8px;overflow:hidden;margin-top:21px}
 .pm-sw button{border:0;background:#fff;color:var(--ink);padding:0 14px;min-height:38px;font:inherit;font-size:13px;cursor:pointer}.pm-sw button.on{background:var(--ink);color:#fff;font-weight:700}
+.pm-var{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 12px;margin-top:4px}.pm-var input{width:100%;min-width:0}@media (max-width:820px){.pm-var{grid-template-columns:1fr}}
+.od-opt{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;background:var(--tint-yellow);border:1px solid #E3C55A;color:#2A2103;font-size:11.5px;font-weight:700;white-space:nowrap}
 .pm-next{margin-left:auto;font-size:13px;opacity:.9;white-space:nowrap}.pm-next b{font-size:15px}.pm-next+.seg-tabs{margin-left:14px}
 /* the one-screen form (the owner's pick, 1 Dec 2026): the item on the left, every price on the right, the rest below */
 .modal .box.pm-box.pm-one{max-width:1180px}
@@ -12641,6 +12643,15 @@ function ordFollow(o,wasOpen){
   return wasOpen;
 }
 const ordWinOpen=()=>!!document.querySelector('.modal .od-mact');
+/* SIZES AND COLOURS FOR THE ONLINE SHOP (1 Dec 2026, the owner: "some products have sizes and colours — this should be
+   for online sales"). A product carries a list of sizes (each may have a price of its own) and a list of colours; the
+   customer picks on the website, and the choice comes with the order line: on the order, the packing slip and the bill. */
+const ordOpt=(l)=>[l&&l.size?'Size '+l.size:'',l&&l.colour?String(l.colour):''].filter(Boolean).join(' · ');
+const sizesText=(p)=>((p&&p.sizes)||[]).map(s=>s.n+(+s.price>0?'='+(+s.price):'')).join(', ');
+const sizesParse=(t)=>{ const seen=new Set(), out=[]; String(t||'').split(/[,\n;]+/).forEach(x=>{ x=x.trim(); if(!x) return; const i=x.lastIndexOf('='); let n=x, pr=0;
+    if(i>0&&/^\s*[\d.,]+\s*$/.test(x.slice(i+1))){ n=x.slice(0,i).trim(); pr=+x.slice(i+1).replace(/,/g,'')||0 }
+    n=n.replace(/\s+/g,' ').slice(0,40); if(!n||seen.has(n.toLowerCase())) return; seen.add(n.toLowerCase()); out.push(pr>0?{n,price:+pr.toFixed(2)}:{n}) }); return out.slice(0,40) };
+const coloursParse=(t)=>{ const seen=new Set(), out=[]; String(t||'').split(/[,\n;]+/).forEach(x=>{ x=x.trim().replace(/\s+/g,' ').slice(0,30); if(!x||seen.has(x.toLowerCase())) return; seen.add(x.toLowerCase()); out.push(x) }); return out.slice(0,40) };
 function ordActs(o,c){
   const no=escM(o.no), b=(act,label,cls='ghost',extra='')=>`<button class="btn ${cls} sm" data-act="${act}" data-no="${no}"${extra}>${label}</button>`;
   const a=[];
@@ -12657,7 +12668,7 @@ function ordActs(o,c){
 }
 function ordCard(o,i){
   const c=C(o.cid)||{name:'Customer',phone:''}, [,col]=STORE_ST[o.status]||['','#999'];
-  const items=(o.lines||[]).map(l=>{ const p=P(l.pid); return `${fq(l.qty)} × ${p?p.name:(l.name||'item')}` });
+  const items=(o.lines||[]).map(l=>{ const p=P(l.pid); return `${fq(l.qty)} × ${p?p.name:(l.name||'item')}${ordOpt(l)?' ('+ordOpt(l)+')':''}` });
   const wait=o.status==='placed'?ordWait(o):0;
   const cod=o.cod&&o.cod.state==='with'?`<span class="od-chip warn">${fmt(o.cod.amount)} with ${escM(o.ship&&o.ship.mode==='courier'?o.ship.courier:(o.ship&&o.ship.rider)||'the rider')}</span>`
     :o.cod&&o.cod.state==='in'?'<span class="od-chip ok">Cash handed in</span>':o.pay==='cod'&&o.deliver&&!['rejected','cancelled'].includes(o.status)?'<span class="od-chip">Collect cash on delivery</span>':'';
@@ -12783,7 +12794,7 @@ function webSlip(no){
   ordPrint('Packing slip · '+o.no,`<table style="margin-bottom:10px"><tr><td style="width:50%"><b>${escM(c.name||'')}</b><br>${escM(c.phone||'')}<br>${escM(o.address||'')}${o.zone?'<br>'+escM(o.zone):''}</td>
     <td><b>${escM(o.no)}</b>${o.invoice?' · bill '+escM(o.invoice):''}<br>Ordered ${escM(o.date||'')} ${escM(o.time||'')}<br>${escM(o.deliver?ordShipWord(o):'Collect at the shop')}<br>${escM(ORD_PAY[o.pay]||'')}</td></tr></table>
     <table><tr><th class="tick">✓</th><th>Item</th><th>Code</th><th class="n">Qty</th><th class="n">Price</th><th class="n">Amount</th></tr>
-    ${(o.lines||[]).map(l=>{ const p=P(l.pid)||{name:l.name||'Item',code:'',unit:''}; return `<tr><td></td><td>${escM(p.name)}</td><td>${escM(p.code||'')}</td><td class="n">${fq(l.qty)} ${escM(p.unit||'')}</td><td class="n">${money2(l.price)}</td><td class="n">${fmt(l.qty*l.price)}</td></tr>` }).join('')}
+    ${(o.lines||[]).map(l=>{ const p=P(l.pid)||{name:l.name||'Item',code:'',unit:''}; return `<tr><td></td><td>${escM(p.name)}${ordOpt(l)?` — <b>${escM(ordOpt(l))}</b>`:''}</td><td>${escM(p.code||'')}</td><td class="n">${fq(l.qty)} ${escM(p.unit||'')}</td><td class="n">${money2(l.price)}</td><td class="n">${fmt(l.qty*l.price)}</td></tr>` }).join('')}
     ${o.del?`<tr><td></td><td colspan="4">Delivery</td><td class="n">${fmt(o.del)}</td></tr>`:''}${o.off?`<tr><td></td><td colspan="4">Discount${o.code?' ('+escM(o.code)+')':''}</td><td class="n">− ${fmt(o.off)}</td></tr>`:''}
     <tr><td></td><td colspan="4"><b>Total</b></td><td class="n"><b>${fmt(o.total)}</b></td></tr></table>
     ${o.pay==='cod'&&o.deliver?`<div class="box">Collect on delivery: <b>${fmt(o.cod&&o.cod.amount!==undefined?o.cod.amount:o.total)}</b></div>`:''}
@@ -13500,7 +13511,7 @@ function webShow(no){
     <div><h2 style="margin:0">${o.no}</h2><div class="muted">${o.date} ${o.time} · ${c.name} · ${c.phone||'no mobile'}</div></div>
     <div>${webTag(o.status)}</div></div>
    <table style="margin-top:10px"><tr><th>Item</th><th class="n">Qty</th><th class="n">Price</th><th class="n">Amount</th><th class="n">In stock</th></tr>
-    ${o.lines.map(l=>{const p=P(l.pid)||{name:l.name||'Item',code:'',unit:'',stock:0};return `<tr><td>${escM(p.name)}<div class="muted">${escM(p.code||'')}</div></td>
+    ${o.lines.map(l=>{const p=P(l.pid)||{name:l.name||'Item',code:'',unit:'',stock:0};return `<tr><td>${escM(p.name)}${ordOpt(l)?`<span class="od-opt">${escM(ordOpt(l))}</span>`:''}<div class="muted">${escM(p.code||'')}</div></td>
      <td class="n">${fq(l.qty)} ${escM(p.unit||'')}</td><td class="n">${money2(l.price)}</td><td class="n">${fmt(l.qty*l.price)}</td>
      <td class="n">${p.stock<l.qty?`<span class="tag bad">only ${fq(p.stock)}</span>`:fq(p.stock)}</td></tr>`}).join('')}
     ${o.del?`<tr><td colspan="3">Delivery${o.zone?' — '+escM(o.zone):''}</td><td class="n">${fmt(o.del)}</td><td></td></tr>`:o.deliver?`<tr><td colspan="3">Delivery${o.zone?' — '+escM(o.zone):''} <span class="tag warn">call them with the charge</span></td><td class="n muted">not on the order</td><td></td></tr>`:''}
@@ -13596,7 +13607,7 @@ function webBill(no,agreed){
     m.querySelector('#wbAdd').onclick=add; i.onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); add() } };
     return;
   }
-  const lines=o.lines.map(l=>({pid:l.pid,qty:l.qty,price:l.price,disc:0}));
+  const lines=o.lines.map(l=>({pid:l.pid,qty:l.qty,price:l.price,disc:0,...(ordOpt(l)&&P(l.pid)?{name:P(l.pid).name+' — '+ordOpt(l),auto:false}:{})}));   // the size and colour picked go on the bill with the item
   const del=+o.del>0?+o.del:(+agreed>0?+agreed:0);
   if(del>0) lines.push({pid:OPEN_PID,name:'Delivery charge'+(o.zone?' — '+o.zone:''),qty:1,price:del,disc:0,open:true,auto:false});
   if(!(+o.del>0)&&del>0){ o.delAgreed=del; webEvent(o,'Delivery charge agreed: '+fmt(del)) }
@@ -29097,7 +29108,11 @@ function productModal(pid,opt){
      <div class="pm-onl"><div class="pm-onl-t">Online shop</div>
       ${money('pweb','Online price',p&&+p.webPrice>0?p.webPrice:'','Empty: the selling price')}
       <div class="pm-sw" id="ponlineSw" role="group" aria-label="On the online shop"><button type="button" data-on="1">Show online</button><button type="button" data-on="0">Keep off</button></div>
-      <input type="checkbox" id="ponline" style="display:none" ${(p?(p.active!==false&&!p.hidden&&webListed(p)):S.web.settings.listMode!=='selected')?'checked':''}></div>
+      <input type="checkbox" id="ponline" style="display:none" ${(p?(p.active!==false&&!p.hidden&&webListed(p)):S.web.settings.listMode!=='selected')?'checked':''}>
+      <div class="pm-var">
+       <div class="f"><label>Sizes <span class="muted">— picked online</span></label><input id="psizes" value="${noteEsc(sizesText(p))}" placeholder='e.g. 1/2", 3/4"=220, 1"=310' autocomplete="off"><div class="muted">Own price: <b>size=price</b></div></div>
+       <div class="f"><label>Colours <span class="muted">— picked online</span></label><input id="pcolours" value="${noteEsc(((p&&p.colours)||[]).join(', '))}" placeholder="e.g. White, Grey, Blue" autocomplete="off"><div class="muted">Empty: no choice is asked.</div></div>
+      </div></div>
      ${p&&(S.approvals||[]).some(a=>a.kind==='prodPrice'&&a.status==='pending'&&(a.data||{}).pid===p.id)?'<div class="pm-wait">A price change on this item is waiting for approval — the old prices stay until it is approved.</div>':''}
      ${needsApproval('prodPrice')?'<div class="pm-wait soft">Price changes you make are sent for approval first: the old price stays on the till until an admin approves.</div>':''}
      ${pu?'<div class="pu-marg" id="puMarg"></div>':''}
@@ -29265,6 +29280,7 @@ Save it like that?`)) return bad('pretail','The selling price is below cost — 
       warrantyMonths:g('pwar'),serialised:m.querySelector('#pser').checked,desc:m.querySelector('#pdesc').value.trim(),
       brand:(m.querySelector('#pbrand').value||'').trim().replace(/\s+/g,' '), plu:(m.querySelector('#pplu').value||'').replace(/\D/g,''),
       points:g('ppoints')>0?+(+g('ppoints')).toFixed(2):0, supplierId:sup?sup.id:null,
+      sizes:sizesParse(q('psizes').value), colours:coloursParse(q('pcolours').value),
       tiers:tiers.filter(t=>+t.min>0&&+t.price>0).map(t=>({min:+t.min,price:+t.price,label:(t.label||'').trim()}))};
     if(m.querySelector('#pact')) data.active=m.querySelector('#pact').checked;
     // a break "from 1" is the selling price by another name: left at the old figure, the till went on charging it
