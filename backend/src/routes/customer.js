@@ -474,7 +474,7 @@ r.get('/q/:id', asyncHandler(async (req, res) => {
   const logo = /^(data:image\/|https?:\/\/|\/)/.test(String(sh.logo || '')) ? sh.logo : '/regal-logo.png';
   const until = new Date(d.date + 'T12:00:00Z'); until.setUTCDate(until.getUTCDate() + (+d.valid || 0));
   const lines = (d.lines || []).map(l => { const p = prod(l.pid), mrp = Math.max(+l.mrp || 0, +p.mrp || 0);
-    return { name: l.name || p.name || 'Item', code: p.code || '', unit: p.unit || '', qty: l.qty, price: l.price, disc: l.disc || 0, mrp: mrp > 0 ? mrp : 0,
+    return { name: l.name || p.name || 'Item', code: p.code || '', unit: p.unit || '', qty: l.qty, price: l.price, disc: l.disc || 0, mrp: mrp > 0 && mrp >= +l.price - 0.005 ? mrp : 0,   // an MRP under our price is not shown (1 Dec 2026)
       amount: +(l.qty * l.price - (l.disc || 0)).toFixed(2) }; });
   const mrpTotal = lines.reduce((a, l) => a + (l.mrp > 0 ? l.mrp * l.qty : l.amount), 0);
   res.json({ ok: true, bill: {
