@@ -3781,6 +3781,8 @@ body.shelf-full header,body.shelf-full #phoneWrap{display:none!important}
 .pt-b kbd{font:700 9.5px Inter,system-ui,sans-serif;color:var(--steel)}.pt-b.main kbd{color:rgba(255,255,255,.75)}
 .pt-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
 .pt-tile{border-radius:18px;padding:14px 16px;background:#fff;box-shadow:0 0 0 1px var(--line);min-width:0}
+.pt-tile.go{cursor:pointer;transition:transform .12s ease,box-shadow .12s ease}.pt-tile.go:hover{transform:translateY(-2px);box-shadow:0 0 0 1px var(--line),0 10px 22px rgba(60,40,30,.14)}.pt-tile.go u{text-decoration:underline;text-underline-offset:2px}
+.cu-strip>div.go{cursor:pointer;border-radius:10px}.cu-strip>div.go:hover,.cu-strip>div.go.on{outline:1.5px solid rgba(255,255,255,.55)}
 .pt-tile small{display:block;font:700 10.5px Inter,system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:var(--steel)}
 .pt-tile b{display:block;font:900 23px Archivo,sans-serif;margin:4px 0 2px;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pt-tile b.sm{font-size:19px}
@@ -26879,7 +26881,7 @@ function ptBtn(act,label,o={}){
   return `<button class="pt-b ${o.main?'main':''} ${o.on?'on':''} ${o.cls||''}" data-act="${act}" ${o.attrs||''} ${o.off?'disabled':''} ${o.title?`title="${noteEsc(o.title)}"`:''}>${o.icon||ptSvg(o.ic||act)}<span>${label}</span>${o.key?`<kbd>${o.key}</kbd>`:''}</button>`;
 }
 function ptTiles(list){
-  return `<div class="pt-tiles">${list.filter(Boolean).map(t=>`<div class="pt-tile ${t.cls||''}"><small>${t.l}</small><b class="${String(t.v).length>14?'sm':''}">${t.v}</b>${t.x||''}<span>${t.s}</span></div>`).join('')}</div>`;
+  return `<div class="pt-tiles">${list.filter(Boolean).map(t=>`<div class="pt-tile ${t.cls||''} ${t.act?'go':''}" ${t.act?`data-act="${t.act}" role="button" tabindex="0" title="${t.tip||'Show these'}"`:''}><small>${t.l}</small><b class="${String(t.v).length>14?'sm':''}">${t.v}</b>${t.x||''}<span>${t.s}</span></div>`).join('')}</div>`;
 }
 // how old the money is, as one thin bar: up to 30 · 31–60 · 61–90 · over 90 days
 const ptAge=(ag,owed)=>{ if(!(owed>0.005)) return '';
@@ -30654,7 +30656,7 @@ function chequePlanModal(sid,amount,from,pur){
   draw();
 }
 
-let supSel=1, supQ='', supFilter='all', supSort='owed', supTab='overview', supBillsF='all', supStmtRange='3m';
+let supSel=1, supQ='', supFilter='all', supSort='owed', supTab='overview', supBillsF='all', supChqF='all', supStmtRange='3m';
 /* ====================== SUPPLIERS ======================
    The same shape as Customers: find them fast, see what we owe and how old it
    is, then everything about one supplier under tabs. */
@@ -30715,8 +30717,8 @@ function suppliers(){
    <div class="card cu-list pt-list no-invert">
     ${ptKind('S')}
     <div class="cu-strip">
-     <div title="Bills not paid yet · ${all.length} suppliers${nLate?' · '+nLate+' over 60 days':''}">Outstanding<b title="${fmt(totOwed)}" style="color:${totOwed>0?'var(--chip-rust)':'var(--chip-green)'}">${compact(totOwed)}</b></div>
-     <div title="Cheques given to suppliers that have not passed at the bank yet">Cheques to pass<b title="${fmt(supChqAll)}">${compact(supChqAll)}</b></div>
+     <div class="go ${supFilter==='owing'?'on':''}" data-act="supStripOwing" role="button" title="Bills not paid yet · ${all.length} suppliers${nLate?' · '+nLate+' over 60 days':''} — press to list only the suppliers owed">Outstanding<b title="${fmt(totOwed)}" style="color:${totOwed>0?'var(--chip-rust)':'var(--chip-green)'}">${compact(totOwed)}</b></div>
+     <div class="go ${supFilter==='cheques'?'on':''}" data-act="supStripChq" role="button" title="Cheques given to suppliers that have not passed at the bank yet — press to list only the suppliers holding one">Cheques to pass<b title="${fmt(supChqAll)}">${compact(supChqAll)}</b></div>
      <div title="Outstanding and the cheques still to pass, together">Total outstanding<b title="${fmt(totOwed+supChqAll)}" style="color:${totOwed+supChqAll>0?'var(--chip-rust)':'var(--chip-green)'}">${compact(totOwed+supChqAll)}</b></div>
     </div>
     <div class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -30857,9 +30859,10 @@ function supplierPanel(s){
    ${inactiveBand('S',s)}
    ${supPayTrack(s)}
    ${(()=>{ const chqSum=pend.reduce((a,c)=>a+c.amount,0), dv=damageValue(s.id), dn=damageOpen(s.id);
+     const openSum=open.reduce((a,p)=>a+(p.total-p.paid),0);
      return ptTiles([
-     {cls:owed>0.005?'r no-invert':'clear',l:'Outstanding',v:fmt(owed),x:ptAge(ag,owed),s:open.length?`${open.length} unpaid bill${open.length===1?'':'s'} · oldest ${ag.oldest} days`:'nothing outstanding'},
-     {l:'Cheques to pass',v:fmt(chqSum),s:pend.length?`${pend.length} given, not passed at the bank yet`:'none waiting'},
+     {cls:owed>0.005?'r no-invert':'clear',l:'Outstanding',v:fmt(owed),x:ptAge(ag,owed),act:open.length?'supTileBills':'',tip:'Show the bills not paid yet',s:open.length?`${open.length} unpaid bill${open.length===1?'':'s'} · oldest ${ag.oldest} days${Math.abs(owed-openSum)>0.005?' · bills '+fmt(openSum)+', the rest is the previous balance or money on account':''} · <u>see them</u>`:'nothing outstanding'},
+     {l:'Cheques to pass',v:fmt(chqSum),act:pend.length?'supTileChq':'',tip:'Show the cheques still to pass',s:pend.length?`${pend.length} given, not passed at the bank yet · <u>see them</u>`:'none waiting'},
      {cls:Math.max(0,owed)+chqSum>0.005?'r no-invert':'clear',l:'Total outstanding',v:fmt(Math.max(0,owed)+chqSum),s:chqSum>0.005?'outstanding + cheques to pass':'the same as the outstanding'},
      {l:'Last payment',v:lastPay?fmt(lastPay.total):'—',s:lastPay?`${lastPay.date} · ${lastPay.lines.map(l=>l.method.toLowerCase()).join('+')} · ${agoTxt(lastPay.date)}`:'nothing paid yet'},
      dv>0?{cls:'warn',l:'Damaged, back to them',v:fmt(dv),s:`<a href="#" data-view="damages">${dn.length} piece${dn.length===1?'':'s'} · ${dn.filter(d=>d.status==='held').length} still here</a>${dmgHold(s.id).length?' · <b style="color:var(--chip-rust,#C0442C)">payments on hold</b>':''}`}:null,
@@ -30904,6 +30907,7 @@ function supBillParts(p){
   return `<div class="muted" style="font-size:12px;margin-top:3px">${parts.map(x=>
     `${x.cat} ${fmt(x.value)} · ${x.days}d · due ${x.due}${x.owing>0.005?(x.due<D(today)?' <b style="color:var(--chip-rust)">overdue</b>':''):' <b>paid</b>'}`).join('<br>')}</div>`;
 }
+const supTabShow=()=>setTimeout(()=>{ const b=document.querySelector('.pt-tabbox'); if(b&&b.scrollIntoView) b.scrollIntoView({block:'start',behavior:moLess()?'auto':'smooth'}) },30);
 function supBills(s,pur){
   const list=pur.filter(p=>supBillsF==='all'||(supBillsF==='unpaid'?p.total-p.paid>0.005:p.total-p.paid<=0.005));
   return `<div class="chips" style="margin-bottom:8px">${[['all','All'],['unpaid','Unpaid'],['paid','Paid']].map(f=>`<button class="${supBillsF===f[0]?'on':''}" data-supbills="${f[0]}">${f[1]}</button>`).join('')}
@@ -30931,9 +30935,13 @@ function supPayments(s,pay){
      <td><button class="btn ghost sm" data-act="supVoucher" data-no="${p.no}">Print voucher</button></td></tr>`).join('')||'<tr><td colspan="7" class="muted">Nothing paid yet.</td></tr>'}</table>`;
 }
 function supCheques(s,chq){
-  return `<div style="display:flex;justify-content:flex-end;margin-bottom:8px"><button class="btn sm" data-act="oldChq" data-id="${s.id}">+ A cheque given before</button></div><table class="cu-tbl"><tr><th>Cheque</th><th>Bank</th><th>Dated</th><th class="n">Amount</th><th>State</th><th></th></tr>
-   ${chq.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(c=>`<tr><td><b>${c.no}</b></td><td>${c.bank}</td><td>${c.date}<div class="muted">${agoTxt(c.date)}</div></td><td class="n"><b>${fmt(c.amount)}</b></td><td>${tagFor(c.status)}${c.old?'<div class="muted">given before</div>':''}</td>
-     <td><button class="btn ghost sm" data-act="printChq" data-no="${c.no}">Print</button></td></tr>`).join('')||'<tr><td colspan="6" class="muted">No cheques written to them.</td></tr>'}</table>`;
+  const toPass=c=>['ISSUED','PRINTED'].includes(c.status), nPass=chq.filter(toPass);
+  const shown=chq.filter(c=>supChqF==='all'||(supChqF==='pass'?toPass(c):!toPass(c)));
+  return `<div class="chips" style="margin-bottom:8px;align-items:center">${[['all','All',chq.length],['pass','To pass',nPass.length],['done','Passed or closed',chq.length-nPass.length]].map(x=>`<button class="${supChqF===x[0]?'on':''}" data-act="supChqF" data-v="${x[0]}">${x[1]} · ${x[2]}</button>`).join('')}
+    <span class="muted" style="margin-left:auto">${shown.length} cheque${shown.length===1?'':'s'} · ${fmt(shown.reduce((a,c)=>a+(+c.amount||0),0))}</span>
+    <button class="btn sm" data-act="oldChq" data-id="${s.id}">+ A cheque given before</button></div><table class="cu-tbl"><tr><th>Cheque</th><th>Bank</th><th>Dated</th><th class="n">Amount</th><th>State</th><th></th></tr>
+   ${shown.slice().sort((a,b)=>supChqF==='pass'?a.date.localeCompare(b.date):b.date.localeCompare(a.date)).map(c=>`<tr><td><b>${c.no}</b></td><td>${c.bank}</td><td>${c.date}<div class="muted">${agoTxt(c.date)}</div></td><td class="n"><b>${fmt(c.amount)}</b></td><td>${tagFor(c.status)}${c.old?'<div class="muted">given before</div>':''}</td>
+     <td><button class="btn ghost sm" data-act="printChq" data-no="${c.no}">Print</button></td></tr>`).join('')||`<tr><td colspan="6" class="muted">${supChqF==='pass'?'No cheque of theirs is waiting to pass.':'No cheques here.'}</td></tr>`}</table>`;
 }
 function supStmtFrom(){ const d=new Date(today); if(supStmtRange==='1m') d.setMonth(d.getMonth()-1); else if(supStmtRange==='3m') d.setMonth(d.getMonth()-3); else if(supStmtRange==='12m') d.setFullYear(d.getFullYear()-1); else return ''; return D(d) }
 function supStatement(s){
@@ -36830,6 +36838,13 @@ document.addEventListener('click',e=>{
     supStmt:()=>supplierStatement(+a.dataset.id),
     billMail:()=>{ const inv=S.sales.find(x=>x.no===a.dataset.no); if(inv) mailInvoice(inv); else toast('No such bill') },
     supVoucher:()=>{const pv=S.payments.find(x=>x.no===a.dataset.no); supplierVoucher(pv)},
+    /* 2 Dec 2026 (the owner: "if I press outstanding, the not paid bills; if I click cheque to pass, the cheque details"):
+       the tile opens the list it counts, on the same page */
+    supTileBills:()=>{ supTab='bills'; supBillsF='unpaid'; render(); supTabShow() },
+    supTileChq:()=>{ supTab='cheques'; supChqF='pass'; render(); supTabShow() },
+    supChqF:()=>{ supChqF=a.dataset.v; render() },
+    supStripOwing:()=>{ supFilter=supFilter==='owing'?'all':'owing'; render() },
+    supStripChq:()=>{ supFilter=supFilter==='cheques'?'all':'cheques'; render() },
     recGo:()=>{recSel=+a.dataset.id; go('receipts')},
     recPick:()=>{ recSel=+a.dataset.id; recQ=''; render(); try{ (document.getElementById('main')||document.scrollingElement).scrollTo({top:0,behavior:'smooth'}); window.scrollTo({top:0,behavior:'smooth'}) }catch(e){} },
     recBack:()=>{recSel=null;recQ='';render()},
