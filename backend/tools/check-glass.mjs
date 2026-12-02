@@ -22,9 +22,9 @@ if (await pg.$('#lockScreen')) {
   await pg.waitForFunction(() => !document.getElementById('lockScreen'), { timeout: 20000 });
 }
 await wait(1500);
-const st = () => pg.evaluate(() => ({ glass: document.body.classList.contains('glass'), nav: getComputedStyle(document.querySelector('#app>nav')).backgroundColor, radius: getComputedStyle(document.querySelector('#app>nav')).borderTopLeftRadius, kept: localStorage.getItem('ezy_skin') }));
+const st = () => pg.evaluate(() => ({ glass: document.body.classList.contains('glass'), nav: getComputedStyle(document.querySelector('#app>nav')).backgroundImage.slice(0, 60), blur: getComputedStyle(document.querySelector('#app>nav')).backdropFilter, radius: getComputedStyle(document.querySelector('#app>nav')).borderTopLeftRadius, kept: localStorage.getItem('ezy_skin') }));
 const s0 = await st();
-ok(s0.glass && s0.radius === '26px' && /rgba\(255, 255, 255/.test(s0.nav), 'the glass look is on by default: the menu is a frosted floating rail', JSON.stringify(s0));
+ok(s0.glass && s0.radius === '26px' && /rgba\(255, 255, 255/.test(s0.nav) && s0.blur === 'none', 'the glass look is on by default: the menu is a light floating rail, with no blur to slow the till', JSON.stringify(s0));
 await pg.evaluate(() => { const S = window.eval('S'); S.view = 'settings'; window.eval('render')() }); await wait(500);
 const has = await pg.evaluate(() => { const b = [...document.querySelectorAll('[data-act="skinSet"]')]; if (b.length !== 2) { const m = [...document.querySelectorAll('.subnav button')].find(x => /My screen/.test(x.textContent)); if (m) m.click() } return b.length });
 await wait(500);
