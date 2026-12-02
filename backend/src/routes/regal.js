@@ -899,6 +899,22 @@ export function keepDocs(next, cur, by) {
   return kept;
 }
 
+/* 2 Dec 2026: the books went BACKWARDS. A till opened on an old copy of its own and sent it up as if it were new work:
+   two weeks of customer payments, purchases, price changes and messages were taken out of the books (the bills alone
+   came back, kept by keepBills). The document counters (the next receipt, payment, purchase, journal number) only ever
+   go up, and the payments, purchases and ledger only ever grow — so a save in which any of them is lower than what
+   the server holds is an old copy, whatever the till believes, and is refused: the real books go back to that till.
+   Only an owner's deliberate fresh start (the wipe token) may lower them. */
+const COUNTERS = ['RCT', 'PAY', 'PUR', 'JE', 'VCH', 'QTN', 'EXP', 'STK', 'BF', 'DN', 'PO'];
+export function wentBack(curS, newS) {
+  if (!curS || !newS) return '';
+  const a = curS.seq || {}, b = newS.seq || {};
+  for (const k of COUNTERS) if ((+a[k] || 0) > (+b[k] || 0)) return `the ${k} counter ${+a[k] || 0} -> ${+b[k] || 0}`;
+  const len = (S, k) => Array.isArray(S[k]) ? S[k].length : 0;
+  for (const k of ['payments', 'purchases', 'journal', 'movements']) if (len(curS, k) >= 20 && len(newS, k) < Math.floor(len(curS, k) * 0.9)) return `${k} ${len(curS, k)} -> ${len(newS, k)}`;
+  return '';
+}
+
 /** Save.  body: { data, rev }  — rev is the revision the client loaded; a mismatch returns 409 with the newer copy. */
 r.put('/books/:key', regalAuth, asyncHandler(async (req, res) => {
   const { data, rev, sid, term } = req.body || {};
@@ -949,6 +965,10 @@ r.put('/books/:key', regalAuth, asyncHandler(async (req, res) => {
       if (full === undefined || full === null || Number(rev) < Number(full)) return { conflict: true, rev: curRev, data: cur.data };
       merged = mergeShiftDays(data, cur.data, Number(rev));
     }
+    // a till that is simply behind gets the 409 above and puts its work together with the newer books; this is for a save
+    // that claims to stand on the newest books and still has less in it than they do (see wentBack)
+    const back = wipeOk || !cur ? '' : wentBack(cur.data?.S, data.S);
+    if (back) return { blocked: true, back, rev: curRev, data: cur.data, curProducts, newProducts, curSales, newSales };
     const keptBills = cur && !wipeOk ? keepBills(data, cur.data, req.regalUser.name).concat(keepDocs(data, cur.data, req.regalUser.name)) : [];
     const doubles = dropDoubleBills(data, req.regalUser.name);
     if (doubles.length) { console.error(`[books guard] a save by ${req.regalUser.name} had bills ${doubles.join(', ')} more than once: one each kept`); keptBills.push(...doubles); }   // the till takes the books back on its next poll
@@ -971,9 +991,13 @@ r.put('/books/:key', regalAuth, asyncHandler(async (req, res) => {
     return { conflict: false, rev: next, merged, keptBills };
   });
   if (out.blocked) {
-    console.error(`[books guard] blocked a save by ${req.regalUser.name}: products ${out.curProducts} -> ${out.newProducts}, bills ${out.curSales} -> ${out.newSales} (an empty or old till over the real shop)`);
+    console.error(out.back
+      ? `[books guard] blocked a save by ${req.regalUser.name} (till ${String(term || '?').slice(0, 40)}, it said rev ${rev}, the books are at ${out.rev}): it would have taken the books backwards — ${out.back}`
+      : `[books guard] blocked a save by ${req.regalUser.name}: products ${out.curProducts} -> ${out.newProducts}, bills ${out.curSales} -> ${out.newSales} (an empty or old till over the real shop)`);
     const inbox = key === BOOKS_KEY ? await injectInbox(out.data) : 0;
-    return res.status(409).json({ error: 'Save blocked to protect the shop — it would have replaced the full product list with sample data. The real books have been reloaded on this till.', rev: out.rev, data: out.data, inbox, blocked: true });
+    return res.status(409).json({ error: out.back
+      ? 'This till was holding an old copy of the books, so its save was not taken. The shop\'s real books have been loaded again on this till. Please check and re-enter the last thing you did.'
+      : 'Save blocked to protect the shop — it would have replaced the full product list with sample data. The real books have been reloaded on this till.', rev: out.rev, data: out.data, inbox, blocked: true });
   }
   if (out.conflict) {
 

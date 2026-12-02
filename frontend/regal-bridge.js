@@ -159,14 +159,43 @@
   /* The books this PC was holding when it last closed, for a start with no internet. Only books a real
      till saved are ever written here (the demo and a till that could not read the books never save), so
      this is never sample data. */
+  /* 2 Dec 2026 (two weeks of payments, purchases and price changes went out of the books): this PC keeps two copies,
+     "books" = what this till last SAVED and "base" = the newest books it last RECEIVED. They are the same only right
+     after a save. A till that mostly looks (and so receives) holds an old "books" beside a new "base" — and a start
+     with no internet, or with the "unsent work" mark left on, sent that old copy up as if every difference were new
+     work: prices went back, deleted people came back, everything newer was taken out. So the kept "books" are trusted
+     only when they are unsent work made on top of that very base: the mark is on, they were written at the base's
+     revision, and none of their counters is behind the base's. Anything else, and the base is what this till holds. */
+  var COUNTERS = ['RCT', 'PAY', 'PUR', 'JE', 'VCH', 'QTN', 'EXP', 'STK', 'BF', 'DN', 'PO'];
+  function behind(mine, than) {
+    var a = (than && than.S) || {}, b = (mine && mine.S) || {}, sa = a.seq || {}, sb = b.seq || {};
+    for (var i = 0; i < COUNTERS.length; i++) if ((+sa[COUNTERS[i]] || 0) > (+sb[COUNTERS[i]] || 0)) return COUNTERS[i];
+    var ks = ['payments', 'purchases', 'journal', 'movements'];
+    for (var j = 0; j < ks.length; j++) { var la = Array.isArray(a[ks[j]]) ? a[ks[j]].length : 0, lb = Array.isArray(b[ks[j]]) ? b[ks[j]].length : 0; if (la >= 20 && lb < Math.floor(la * 0.9)) return ks[j]; }
+    return '';
+  }
+  async function keptIsUnsentWork(mineDoc, baseRec, baseDoc) {
+    var uns = await idb.get('unsynced'), on = await idb.get('booksOn');
+    if (uns !== true || !mineDoc || !baseDoc) return false;
+    if (on && baseRec && Number(on.rev) !== Number(baseRec.rev)) return false;     // written on other books than the base kept
+    return !behind(mineDoc, baseDoc);
+  }
+  // a kept copy that could not be trusted is not thrown away: "Find a missing bill" reads it
+  function setAside(txt, why) { try { idb.put('orphan', { books: txt, at: Date.now(), why: why }); } catch (e) {} setTimeout(function () { say('This PC was holding an older copy of the books. It was not sent; the shop\'s books are used.'); }, 2500); }
   async function offlineBooks() {
     var books = await idb.get('books'), b = await idb.get('base');
     var bb = readBase(b);
-    if (!books || !bb) return null;
-    var d; try { d = JSON.parse(books); } catch (e) { return null; }
-    if (!d || !d.S || !Array.isArray(d.S.products) || !Array.isArray(d.S.users) || !d.S.users.length) return null;
+    if (!bb) return null;
+    var d = null; try { d = books ? JSON.parse(books) : null; } catch (e) { d = null; }
+    var mine = !!(d && d.S && Array.isArray(d.S.products) && Array.isArray(d.S.users) && d.S.users.length) && await keptIsUnsentWork(d, b, bb);
+    if (!mine) {
+      // nothing unsent that can be trusted: open on the newest books this PC received, with nothing to send
+      if (d && (await idb.get('unsynced')) === true) setAside(books, 'offline start');
+      d = JSON.parse(JSON.stringify(bb));
+      if (!d || !d.S || !Array.isArray(d.S.products) || !Array.isArray(d.S.users) || !d.S.users.length) return null;
+    }
     LOCAL_KEYS.forEach(function (k) { delete d.S[k]; });
-    rev = b.rev; base = bb; unsynced = true;        // whatever is here goes up when the server answers
+    rev = b.rev; base = bb; unsynced = mine; if (!mine) idb.put('unsynced', false);        // only real unsent work goes up when the server answers
     offlineSince = Date.now(); window.workingOffline = true;
     setTimeout(function () { badge('no internet — billing on this PC'); say('No internet — the till is working from this PC. Everything is sent when the internet is back.'); }, 1500);
     return { value: JSON.stringify(d) };
@@ -390,7 +419,10 @@
         if ((await idb.get('unsynced')) === true) {
           var mineTxt = await idb.get('books'), was = await idb.get('base');
           try { unacked = (await idb.get('unacked')) || []; } catch (e) { unacked = []; }
-          var wasB = readBase(was); if (mineTxt && wasB) waiting = { mine: strip(JSON.parse(mineTxt)), base: landedFrom(d) || wasB };
+          var wasB = readBase(was), mineDoc = mineTxt && wasB ? strip(JSON.parse(mineTxt)) : null;
+          // only unsent work made on the base kept, and never a copy that is behind the shop's books (see offlineBooks)
+          if (mineDoc && await keptIsUnsentWork(mineDoc, was, wasB)) waiting = { mine: mineDoc, base: landedFrom(d) || wasB };
+          else { if (mineTxt) setAside(mineTxt, 'start'); unsynced = false; idb.put('unsynced', false); }
         }
       } catch (e) { waiting = null; }
       if (d) delete d._sent;
@@ -423,7 +455,8 @@
         return false;
       }
       if (!heard) { badge('waiting for the books\u2026'); return false; }   // see nowHeard: never before they are in
-      setTimeout(function () { idb.put('books', txt); }, 0);   // this PC's own copy, internet or not; a task of its own, so the save is not one long freeze
+      var onRev = rev;
+      setTimeout(function () { idb.put('books', txt); idb.put('booksOn', { rev: onRev, at: Date.now() }); }, 0);   // this PC's own copy, internet or not, and which books it was made on; a task of its own, so the save is not one long freeze
       if (busy) { pendingSet = txt; return true; }
       busy = true;
       lastPushAt = Date.now();
@@ -431,6 +464,16 @@
         /* 28 Nov 2026: this used to parse the text, copy it again, then turn it into text again to send — three
            passes over several MB on every save. Now: parsed once (the base for merging), the till's own text sent. */
         var doc = JSON.parse(txt), docTxt = txt;
+        // last gate on this side: what is about to go up must not be behind the books this till last received
+        if (base && !(window._allowWipeOnce && Date.now() - window._allowWipeOnce < 120000)) { var lag = behind(doc, base);
+          if (lag) {
+            setAside(txt, 'save behind on ' + lag); setUnsynced(false);
+            var jj = await call('GET', '/books/' + KEY);
+            if (jj.__status === 200 && jj.data) { var rTxt = JSON.stringify(jj.data); rev = jj.rev; base = clean(JSON.parse(rTxt)); keepBase(rTxt); applyRemote(jj.data, true); }
+            say('This till was holding an old copy of the books. Nothing was sent; the shop\'s books have been loaded again.');
+            badge('old copy not sent — the shop\'s books loaded');
+            return false;
+          } }
         if ((doc && doc.S && LOCAL_KEYS.some(function (k) { return k in doc.S; })) || (doc && '_sent' in doc)) { clean(doc); docTxt = null; }
         if (window._allowWipeOnce && Date.now() - window._allowWipeOnce < 120000) { doc._allowWipe = window._allowWipeOnce; docTxt = null; }
         window._allowWipeOnce = 0;
