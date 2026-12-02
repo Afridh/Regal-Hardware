@@ -77,5 +77,15 @@ r = await db.query('SELECT 1').catch(e => e);
 ok(r instanceof Error && r.errno === 1226, 'full for good: it gives up in the end and says why', `after ${Date.now() - t0}ms`);
 hold.forEach(u => open.set(u, 0));
 
+// 2 Dec 2026: a save of the books is a transaction; a connection dropped inside one is done again from the start
+let runs = 0; dropNext = 1;
+r = await db.withTransaction(async c => { runs++; await c.query('SELECT 1'); return (await c.query('SELECT 2')).rows[0].one; }).catch(e => e);
+ok(r === 1 && runs === 2, 'a transaction whose connection drops is done again on a fresh one', 'runs ' + runs + ', result ' + (r && r.message || r));
+runs = 0; dropNext = 9;
+r = await db.withTransaction(async c => { runs++; return (await c.query('SELECT 1')).rows[0].one; }).catch(e => e);
+ok(r instanceof Error && runs === 3, 'and gives up after three tries, with the error', 'runs ' + runs);
+dropNext = 0; runs = 0;
+r = await db.withTransaction(async c => { runs++; throw new Error('a rule said no'); }).catch(e => e);
+ok(r instanceof Error && runs === 1, 'an ordinary error in a transaction is not tried again', 'runs ' + runs);
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

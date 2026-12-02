@@ -243,18 +243,30 @@ export function makeMySQL(url) {
     return { query: (text, params) => run(c, text, params), release: () => c.release() };
   };
 
+  /* 2 Dec 2026: a till showed "The shop's server had a problem (500): Connection lost: The server closed the
+     connection" for minutes on end. A single statement already goes again on a fresh connection (above), but a
+     save of the books is several statements in one transaction, and that was not tried again. A connection that
+     dies before COMMIT has done nothing (the database undoes a half transaction by itself), so the whole piece
+     of work is safely done again on a fresh connection, up to three times. Once COMMIT has been sent it is not
+     repeated: whether it landed is unknown, and the caller is told. */
   async function withTransaction(fn) {
-    const conn = await pool.getConnection();
-    try {
-      await conn.beginTransaction();
-      // the client handed to fn speaks the same query() the rest of the system does
-      const result = await fn({ query: (text, params) => run(conn, text, params) });
-      await conn.commit();
-      return result;
-    } catch (e) {
-      try { await conn.rollback() } catch { /* the connection is going back anyway */ }
-      throw e;
-    } finally { conn.release() }
+    for (let i = 0; ; i++) {
+      const conn = await pool.getConnection();
+      let committing = false, dead = false;
+      try {
+        await conn.beginTransaction();
+        // the client handed to fn speaks the same query() the rest of the system does
+        const result = await fn({ query: (text, params) => run(conn, text, params) });
+        committing = true;
+        await conn.commit();
+        return result;
+      } catch (e) {
+        dead = lost(e);
+        if (!dead) { try { await conn.rollback() } catch { /* the connection is going back anyway */ } }
+        if (dead && !committing && i < 2) { console.error(`[mysql] the connection was lost in a transaction (${e.code || e.message}); doing it again on a fresh one`); continue; }
+        throw e;
+      } finally { if (dead) { try { conn.destroy() } catch { /* gone already */ } } else conn.release(); }
+    }
   }
 
   return { pool, query, withTransaction };
