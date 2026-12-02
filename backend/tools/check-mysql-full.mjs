@@ -11,6 +11,7 @@ const fullErr = (u) => Object.assign(new Error(`User '${u}' has exceeded the 'ma
 /* the host: one connection a user, counted across every copy of the app */
 const open = new Map();              // user -> connections open at the host
 let refusals = 0, extraBusy = null;  // extraBusy: a user held by "another copy of the app"
+let dropNext = 0, sent = 0;           // dropNext: connections the database has dropped (an EPIPE on the next statement)
 const made = [];
 mysql.createPool = (o) => {
   made.push(o);
@@ -20,7 +21,8 @@ mysql.createPool = (o) => {
     if ((open.get(o.user) || 0) >= 1 || extraBusy === o.user) { refusals++; throw fullErr(o.user); }
     open.set(o.user, (open.get(o.user) || 0) + 1);
     const c = { user: o.user,
-      query: async (sql) => { await nap(/SLOW/.test(sql) ? 300 : 5); return [[{ one: 1, by: o.user }]]; },
+      query: async (sql) => { if (dropNext > 0) { dropNext--; throw Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }); } sent++; await nap(/SLOW/.test(sql) ? 300 : 5); return [[{ one: 1, by: o.user }]]; },
+      destroy() { all.splice(all.indexOf(c), 1); open.set(o.user, open.get(o.user) - 1); },
       release() { all.splice(all.indexOf(c), 1); open.set(o.user, open.get(o.user) - 1); },   // closed straight away (idle let go)
       beginTransaction: async () => {}, commit: async () => {}, rollback: async () => {} };
     all.push(c); return c;
@@ -57,6 +59,16 @@ extraBusy = null;
 // transactions and the numbering of bills on a shared connection
 r = await db.withTransaction(async c => (await c.query('SELECT 1')).rows[0].one).catch(e => e);
 ok(r === 1, 'a transaction gets a connection of its own');
+
+// a connection the database dropped while the program was busy (the rollback repair's "write EPIPE"):
+// the statement goes again on a fresh connection, once it is clear the first never arrived
+dropNext = 1; sent = 0;
+r = await db.query("UPDATE books SET data = 'x' WHERE id = 1").catch(e => e);
+ok(r && r.rows !== undefined && sent === 1, 'a dropped connection: the save goes again on a fresh one', 'sent ' + sent + ' time');
+dropNext = 5; sent = 0;
+r = await db.query('SELECT 1').catch(e => e);
+ok(r instanceof Error && r.code === 'EPIPE' && sent === 0, 'dropped again and again: it stops trying and says why');
+dropNext = 0;
 
 // every user full for good: gives up in the end and says why
 const hold = await Promise.all(['regalhwl_app', 'regalhwl_app2', 'regalhwl_app3'].map(u => { open.set(u, 1); return u; }));

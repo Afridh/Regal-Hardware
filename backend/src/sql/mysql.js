@@ -128,6 +128,7 @@ export function makeMySQL(url) {
       ...who,
       waitForConnections: true, connectionLimit: each,
       maxIdle: 1, idleTimeout: idleMs,
+      enableKeepAlive: true, keepAliveInitialDelay: 10000,   // the line stays open while the program is busy
       // match what `pg` handed back, so no caller sees a different shape
       decimalNumbers: true,          // NUMERIC as a number, as the pg type parser did
       supportBigNumbers: true, bigNumberStrings: false,
@@ -174,9 +175,24 @@ export function makeMySQL(url) {
       await nap(Math.min(4000, 200 * 2 ** i) + Math.random() * 150);
     }
   }
+  /* A connection the database has already dropped — kept idle while the program was busy for a long time (the
+     rollback repair's merge, 2 Dec 2026: "write EPIPE" twice, nothing saved). The statement never reached the
+     database, so it is thrown away and the statement sent once more on a fresh one. */
+  const LOST = ['EPIPE', 'ECONNRESET', 'PROTOCOL_CONNECTION_LOST', 'ETIMEDOUT', 'ER_CLIENT_INTERACTION_TIMEOUT'];
+  const lost = (e) => e && (LOST.includes(e.code) || /EPIPE|ECONNRESET|connection.*(lost|closed)|closed state/i.test(e.message || ''));
   const pool = {
     getConnection,
-    async query(sql, params) { const c = await getConnection(); try { return await c.query(sql, params); } finally { c.release(); } },
+    async query(sql, params) {
+      for (let i = 0; ; i++) {
+        const c = await getConnection();
+        try { const r = await c.query(sql, params); c.release(); return r; }
+        catch (e) {
+          if (lost(e)) { try { c.destroy(); } catch { /* gone already */ } if (i < 2) continue; }
+          else c.release();
+          throw e;
+        }
+      }
+    },
     async end() { await Promise.all(pools.map(p => p.end().catch(() => {}))); },
     users: users.length,
   };
