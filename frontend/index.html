@@ -5929,7 +5929,7 @@ tr.cb-on td{background:#FBE4E6}
   opacity:.55;margin:12px 0 4px}
 .bd-reg:first-child{margin-top:0}
 </style>
-<link rel="stylesheet" href="bill-print.css?v=25">
+<link rel="stylesheet" href="bill-print.css?v=26">
 <link rel="stylesheet" href="pos-theme.css?v=1">
 <link rel="stylesheet" href="till-sepos.css?v=1">
 <link rel="stylesheet" href="glass-skin.css?v=8">
@@ -23157,28 +23157,35 @@ function docPaperHtml(doc,f){
   const disc=doc.lines.reduce((a,l)=>a+(l.disc||0),0)+(doc.billDisc||0);
   const sc=Math.max(0.6,Math.min(2,(+B.r80Scale||100)/100));
   if(f!=='r80') return null;                       // the A5 sheet is the one drawn below, unchanged
-  return `<div class="print r80 sb80" data-scale="${sc}" style="zoom:${sc};width:calc(302px / ${sc});font-family:${billFontCss(B.r80Font)}">
+  /* 2 Dec 2026 (the owner: "for the quotation print a watermark as quotation, and make it different from the normal
+     bill"): the name of the paper in a black band, NOT A BILL under it, how long the prices hold in a box, and
+     QUOTATION across the items. The roll prints only black or white, so the watermark is drawn as hollow letters. */
+  const isQ=doc.kind==='QUOTE', wm=k.label.toUpperCase();
+  return `<div class="print r80 sb80 qdoc" data-scale="${sc}" style="zoom:${sc};width:calc(302px / ${sc});font-family:${billFontCss(B.r80Font)};${r80SizeVars()}">
    <div class="sb-top"><span>${k.label.toUpperCase()}</span><span>${doc.date}</span></div>
    ${B.t80Logo!==false?`<div class="sb-logo">${SH.logo?`<img src="${SH.logo}" style="height:50px;object-fit:contain;filter:grayscale(1) brightness(0)">`:mark(50)}</div>`:''}
    <div class="sb-name">${SH.name||'REGAL HARDWARE'}</div>
    ${B.showSinhala&&SH.sinhala?`<div class="sb-sin">${SH.sinhala}</div>`:''}
    <div class="sb-addr">${(SH.addr||'').toUpperCase()}</div>
    <div class="sb-phone">${SH.phone||''}</div>
-   <div style="text-align:center;font-weight:800;font-size:18px;letter-spacing:.25em;border:2px solid #000;padding:3px 0;margin:4px 0 6px">${k.label.toUpperCase()}</div>
+   <div class="q-band">${wm}</div>
+   <div class="q-not">${isQ?'★ NOT A BILL · NO PAYMENT TAKEN ★':'★ NOT A BILL · GOODS ONLY ★'}</div>
+   ${isQ?`<div class="q-valid"><span>PRICES VALID UNTIL</span><b>${quoteUntil(doc)}</b></div>`:''}
    <div class="sb-kv"><span>${k.label} No :</span><b>${doc.no}</b><span>${doc.date}</span></div>
    <div class="sb-kv"><span>Prepared by :</span><b>${(doc.by||'').toUpperCase()}</b><span></span></div>
    ${c.id===1?'':`<div class="sb-kv"><span>Customer :</span><b>${c.name.toUpperCase()}</b><span>${c.phone||''}</span></div>`}
    <div class="sb-rule"></div>
+   <div class="q-body"><div class="q-wm80" aria-hidden="true">${wm}</div>
    <table class="sb-items"><tr><th class="l">#&nbsp; Desc</th><th>Qty</th><th>Price</th><th>Amount</th></tr>
-   ${doc.lines.map((l,i)=>{const p=P(l.pid)||{};return `<tr class="nm"><td colspan="4">${i+1})&nbsp; ${noteEsc(lineName(l).toUpperCase())}</td></tr>
-     <tr class="qt"><td class="l">${doc.kind==='QUOTE'&&+(l.mrp||p.mrp)>0?`MRP ${money2(+(l.mrp||p.mrp))}`:''}</td><td>${l.qty.toFixed(3)}</td><td>${money2(l.disc&&l.qty?(l.qty*l.price-l.disc)/l.qty:l.price)}</td><td>${money2(l.qty*l.price-(l.disc||0))}</td></tr>${billWarrLine(l)}`}).join('')}
+   ${doc.lines.map((l,i)=>{const p=P(l.pid)||{}, m=+(l.mrp||p.mrp)||0, u=l.disc&&l.qty?(l.qty*l.price-l.disc)/l.qty:l.price;return `<tr class="nm"><td colspan="4">${i+1})&nbsp; ${noteEsc(lineName(l).toUpperCase())}${isQ&&mrpShown(m,u)?` <span class="q-mrp">MRP ${money2(m)}</span>`:''}</td></tr>
+     <tr class="qt"><td class="l"></td><td>${l.qty.toFixed(3)}</td><td>${money2(l.disc&&l.qty?(l.qty*l.price-l.disc)/l.qty:l.price)}</td><td>${money2(l.qty*l.price-(l.disc||0))}</td></tr>${billWarrLine(l)}`}).join('')}
    </table>
    <div class="sb-rule"></div>
    <div class="sb-tot"><span>Gross Total Rs.</span><i>:</i><b>${money2(gross)}</b></div>
    ${disc>0?`<div class="sb-tot"><span>- Discount</span><i>:</i><b>${money2(disc)}</b></div>`:''}
    <div class="sb-dbl"></div>
-   <div class="sb-net"><span>Total Rs.</span><i>:</i><b>${money2(doc.total)}</b></div>
-   <div class="sb-dbl"></div>
+   <div class="sb-net"><span>${isQ?'Quoted Total Rs.':'Total Rs.'}</span><i>:</i><b>${money2(doc.total)}</b></div>
+   <div class="sb-dbl"></div></div>
    <div class="sb-cnt">No of Item / Qty - &nbsp; ${doc.lines.length.toFixed(2)} &nbsp;/&nbsp; ${qty.toFixed(2)}</div>
    ${B.t80Sign!==false?`<div class="sb-sign"><span>Prepared By</span><span>Customer</span></div>`:''}
    <div class="sb-foot">${doc.kind==='QUOTE'
@@ -23190,10 +23197,12 @@ function docPaperHtml(doc,f){
 /** Send it to the printer the way a bill goes: the helper if it is there, otherwise this browser. */
 /* A quotation or delivery note reaches paper the way a bill does: the helper if it is there, else the
    browser — no save-as-PDF box in the way, and sized to fit the sheet. */
+/* the large sheet of a quotation is the bill's sheet: it is marked QUOTATION across each page, with a dashed edge */
+const quoteMark=(html,word)=>String(html).replace(/<div class="print a5([^"]*)"([^>]*)>/g,(m,c,r)=>`<div class="print a5${c} qdoc"${r}><div class="q-wm" aria-hidden="true">${word||'QUOTATION'}</div>`);
 function docToPaper(doc,f){
   if(doc.kind==='QUOTE'&&f!=='r80'){
     const inv={...doc,docKind:'QUOTE',sub:doc.lines.reduce((a,l)=>a+l.qty*l.price-(l.disc||0),0),paid:0,balance:0,pays:[],terminal:'',time:''};
-    const inner=billHtml(inv,'a5');
+    const inner=quoteMark(billHtml(inv,'a5'));
     return printPaper(printDocument(inner,'a5'),'a5',doc.no,()=>paperFallback(inner,'a5'));
   }
   let inner=docPaperHtml(doc,f);
@@ -23250,9 +23259,9 @@ function docPrint(no,opts){
     <div style="display:flex;gap:6px">
      ${doc.status==='open'?`<button class="btn tape sm" data-act="docBill" data-no="${doc.no}">Turn into a bill</button>`:''}
      ${doc.kind==='QUOTE'?`<button class="btn ghost sm" data-act="quoteSms" data-no="${doc.no}">📱 Text link</button><button class="btn ghost sm wa" data-act="quoteWa" data-no="${doc.no}">${WA_ICON} WhatsApp</button>`:''}
-     <button class="btn sm" onclick="window.print()">Print</button>
+     <button class="btn sm" data-act="docPrintAsk" data-no="${doc.no}">Print</button>
      <button class="btn ghost sm" data-act="closeModal">Close</button></div></div>
-   <div class="print a5 bill">
+   <div class="print a5 bill qdoc"><div class="q-wm" aria-hidden="true">${k.label.toUpperCase()}</div>
     <div class="bhead">
      <div class="bbrand"><div class="bmark">${mark(46)}</div>
       <div><div class="bname"><span class="blk">REGAL</span> HARDWARE</div>
@@ -36963,6 +36972,7 @@ document.addEventListener('click',e=>{
     credit:()=>creditSale(),
     doc:()=>{ if(a.dataset.k==='QUOTE'){ if(!S.pos.lines.length) return toast('Nothing on the screen to quote for'); return holdAsk('quote') } saveDoc(a.dataset.k) },
     rePrintPaper:()=>{ const p=window._paperNow; if(p&&p.at&&Date.now()-p.at<4000) return toast('It has just been printed — press Print again in a moment for another copy','warn'); if(p) p.at=Date.now(); if(p) printPaper(printDocument(p.inner,p.f),p.f,p.no,()=>paperFallback(p.inner,p.f)); },
+    docPrintAsk:()=>{ const d=S.docs.find(x=>x.no===a.dataset.no); closeModals(); if(d) docPaperAsk(d) },
     docPrint:()=>docPrint(a.dataset.no),
     docPreview:()=>docPrint(a.dataset.no,{preview:true}),
     docRecall:()=>quoteRecall(),
