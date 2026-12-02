@@ -23532,7 +23532,7 @@ function editSaleModal(no){
         [{ac:'1100',dr:inv.balance,party:{type:'C',id:newCust}},{ac:'1100',cr:inv.balance,party:{type:'C',id:inv.customerId}}]);
     }
     const custChanged=newCust!==inv.customerId;
-    inv.customerId=newCust; inv.date=newDate||inv.date; inv.note=newNote.trim();
+    inv.customerId=newCust; inv.date=newDate||inv.date; inv.note=newNote.trim(); inv.touched={date:D(today),time:new Date().toLocaleTimeString('en-GB')};
     inv.edits=(inv.edits||[]).concat([{at:D(today),by:S.user.name,why:why+(custChanged?' · moved to '+C(newCust).name:''),from:oldTotal,to:newTotal}]);
     notify('warn',`${S.user.name} changed bill ${inv.no} — ${fmt(oldTotal)} to ${fmt(newTotal)}`,'bills');
     if(c.phone&&CFG.msg.autoBill) sms(c.phone,`Your bill has been corrected.\nBill No: ${inv.no}\nNew amount: ${fmt(newTotal)}${inv.balance?`\nStill to pay: ${fmt(inv.balance)}`:''}${why?`\nReason: ${why}`:''}`,'customer');
@@ -23780,7 +23780,7 @@ function finishRemake(r,fresh){
   const use=+Math.min(carry,fresh.balance).toFixed(2);
   if(use>0){ fresh.paid=+(fresh.paid+use).toFixed(2); fresh.balance=+(fresh.balance-use).toFixed(2); fresh.type=fresh.balance>0?'CREDIT':fresh.type; fresh.credit0=fresh.balance; fresh.paid0=fresh.paid }
   fresh.remade=(old.remade||[]).concat([{at:D(today),by:S.user.name,total:old.total,lines:old.lines.length,why:r.why||''}]);
-  fresh.edits=old.edits; fresh.date=old.date; if(old.uid) fresh.uid=old.uid; else delete fresh.uid;   // a re-made bill is the same bill to the save guard if(old.link){ if(fresh.link&&fresh.link!==old.link) fresh.links=(fresh.links||[]).concat([fresh.link]); fresh.link=old.link } remakeLink=null;
+  fresh.edits=old.edits; fresh.date=old.date; fresh.touched={date:D(today),time:new Date().toLocaleTimeString('en-GB')}; if(old.uid) fresh.uid=old.uid; else delete fresh.uid;   // a re-made bill is the same bill to the save guard if(old.link){ if(fresh.link&&fresh.link!==old.link) fresh.links=(fresh.links||[]).concat([fresh.link]); fresh.link=old.link } remakeLink=null;
   setTimeout(()=>sendBillView(fresh),50);   // the paper behind the link: the bill as it is now
   S.sales.pop(); S.sales.splice(idx,0,fresh);          // back where the old one sat
   notify('warn',`${S.user.name} re-made bill ${old.no} — ${fmt(old.total)} to ${fmt(fresh.total)}`,'bills');
@@ -25184,7 +25184,11 @@ function billList(){
   const q=billQ.trim().toLowerCase();
   const list=S.sales.filter(s=>!isBF(s)&&billHit(s,q));
   const seq=new Map(S.sales.map((s2,i)=>[s2.no,i]));         // newest first: by day, then the order they were taken
-  list.sort((a,b)=>a.date===b.date?seq.get(b.no)-seq.get(a.no):b.date.localeCompare(a.date));
+  /* a bill edited (re-made or corrected) comes to the top like the bill just made: it is ordered by when it was last touched */
+  const tDay=s=>(s.touched&&s.touched.date)||s.date, tTime=s=>(s.touched&&s.touched.time)||s.time||'';
+  list.sort((a,b)=>{ const da=tDay(a), db=tDay(b); if(da!==db) return db.localeCompare(da);
+    if((a.touched||b.touched)&&tTime(a)&&tTime(b)&&tTime(a)!==tTime(b)) return tTime(b).localeCompare(tTime(a));
+    return seq.get(b.no)-seq.get(a.no) });
   return list;
 }
 let pendingNow=new Set();   // the bills with goods still to give, worked out once for each drawing of the page
