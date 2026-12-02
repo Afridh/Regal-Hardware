@@ -5930,6 +5930,7 @@ tr.cb-on td{background:#FBE4E6}
 <link rel="stylesheet" href="bill-print.css?v=25">
 <link rel="stylesheet" href="pos-theme.css?v=1">
 <link rel="stylesheet" href="till-sepos.css?v=1">
+<link rel="stylesheet" href="glass-skin.css?v=1">
 <script src="pos-theme.js?v=1" defer></script>
 </head>
 <body>
@@ -8210,6 +8211,11 @@ function settings(){
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><label>This till shows on screen</label>
        <select id="dispScr">${['off','1','2','3','4'].map(v=>`<option value="${v}" ${(dispScreen()||'off')===v?'selected':''}>${v==='off'?'none':v}</option>`).join('')}</select>
        ${dispScreen()?`<a href="/count${dispScreen()}" target="_blank" rel="noopener"><b>${location.host}/count${dispScreen()}</b></a>`:''}</div></div>
+     <h2>The look</h2>
+     <div class="navpick" style="margin-bottom:14px">
+      <button class="${glassOn()?'on':''}" data-act="skinSet" data-v="glass"><b>Glass</b><small>Soft frosted panels and a floating menu, like the dashboard. This PC only.</small></button>
+      <button class="${glassOn()?'':'on'}" data-act="skinSet" data-v="classic"><b>Classic</b><small>The look the system had before.</small></button>
+     </div>
      <h2>Where the menu goes</h2>
      <div class="navpick">
       <button class="${pref('nav')==='side'?'on':''}" data-act="prefNav" data-v="side">
@@ -14697,7 +14703,12 @@ function applyLayout(){
   document.body.classList.toggle('navmini',isSide&&isCollapsed);
   document.body.classList.toggle('pos-narrow',isSide&&isCollapsed);
   document.body.classList.toggle('nokeys',!pref('keys'));
+  document.body.classList.toggle('glass',glassOn());
 }
+/* The glass look, kept per PC like dark mode: on unless this PC was set back to the old look. */
+function glassOn(){ try{ return localStorage.getItem('ezy_skin')!=='classic' }catch(e){ return true } }
+function glassSet(on){ try{ localStorage.setItem('ezy_skin',on?'glass':'classic') }catch(e){} document.body.classList.toggle('glass',on); render() }
+try{ document.body.classList.toggle('glass',glassOn()) }catch(e){}
 const ICONS={
   printq:'M6 9V3h12v6M6 18H4v-6h16v6h-2M8 14h8v7H8z',
   cameras:'M3 7h4l2-2h6l2 2h4v12H3zM12 16a3.5 3.5 0 100-7 3.5 3.5 0 000 7z',
@@ -37496,6 +37507,7 @@ document.addEventListener('click',e=>{
     scaleTest:()=>scaleTest(), tradePick:()=>tradePick(), tradeNew:()=>tradeEdit(null), tradesTab:()=>{ if(allowed('trades')) return go('trades');
       setTab='features'; go('settings'); toast('Tradesmen is switched off for this shop — tick it here to bring it back','warn') }, tradeKind:()=>{ tradeK=a.dataset.k; render() }, tradeSms:()=>{ BK.who='trade'; BK.kind=tradeK; BK.area=tradeA; bulkSmsModal() }, tradeEdit:()=>tradeEdit(a.dataset.id), tradePay:()=>{ if(!payBoss()) return toast('Paying commission is for the owner or an admin'); tradePay(a.dataset.id) }, tradeStmt:()=>tradeStatement(a.dataset.id),
     darkToggle:()=>darkSet(!darkOn(),a),
+  skinSet:()=>glassSet(a.dataset.v!=='classic'),
     duSave:()=>duesSave(), duReload:()=>{ DUES.data=null; DUES.err=''; duesLoad(); render() },
     duRun:()=>{ if(!confirm('Send today\'s reminders now?')) return; duesApi('/run',{method:'POST',body:'{}'}).then(j=>{ toast(`${j.sent} sent${j.failed?', '+j.failed+' did not go':''}`,j.failed?'warn':'ok'); DUES.data=null; duesLoad() }).catch(e=>toast(e.message)) },
     duStmt:()=>{ if(!confirm('Text every customer with an outstanding balance their statement now?')) return; duesApi('/run',{method:'POST',body:JSON.stringify({statements:true})}).then(j=>{ toast(`${j.sent} sent${j.failed?', '+j.failed+' did not go':''}`,j.failed?'warn':'ok'); DUES.data=null; duesLoad() }).catch(e=>toast(e.message)) },
