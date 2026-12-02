@@ -12,11 +12,16 @@
 //   GET  /api/print/queue      …                               what is waiting and what happened (till sign-in)
 //   GET  /api/print/status     …                               whether the helper is listening   (till sign-in)
 import { Router } from 'express';
+import { EventEmitter } from 'node:events';
 import { query, withTransaction, dbKind } from '../db.js';
 import { HttpError, asyncHandler } from '../lib/errors.js';
 import { regalAuth } from './regal.js';
 
 const r = Router();
+/* A job left here wakes the helper's question at once — in this copy of the server. Another copy (the host may
+   run more than one) is found by the slower look at the database below. */
+const arrived = new EventEmitter(); arrived.setMaxListeners(100);
+const jobIn = () => arrived.emit('job');
 const KEEP_HOURS = 48;                      // jobs are kept this long so the owner can see what printed
 const TAKE_BACK_MS = 90 * 1000;             // a job a helper took but never finished goes back in the queue
 
@@ -94,14 +99,20 @@ r.post('/', regalAuth, asyncHandler(async (req, res) => {
     `INSERT INTO print_jobs (format, no, copies, html, by_user, from_till) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, created_at`,
     [format, String(no || '').slice(0, 40), Math.max(1, Math.min(5, +copies || 1)), html, req.regalUser.name, String(req.body.till || '').slice(0, 20)]);
   await query(`DELETE FROM print_jobs WHERE created_at < now() - ($1 || ' hours')::interval`, [KEEP_HOURS]).catch(() => {});
+  jobIn();
   res.json({ ok: true, id: Number(row.id), at: row.created_at });
 }));
 
 /* ---------------------------------------------------------------- the helper takes the next one */
 /* How long the helper's question may be left hanging. Comfortably under the minute most proxies
-   allow themselves, so the connection is closed by us and not by something in between. */
-const HOLD_MS = 25000, LOOK_EVERY = 200;
-const nap = (ms) => new Promise(r => setTimeout(r, ms));
+   allow themselves, so the connection is closed by us and not by something in between.
+   While it hangs, the database is looked at every 2 s (2 Dec 2026). It was every 0.2 s: five queries a second,
+   day and night, for a few dozen print jobs a day — register.lk wrote about "continuous database processes"
+   from the shop. A job left on this copy of the server wakes the question at once (jobIn), so a bill made here
+   still prints straight away; one left on another copy waits at most the 2 s. */
+const HOLD_MS = 25000, LOOK_EVERY = 2000;
+// until a job comes in, or ms have gone by — whichever is first
+const napOrJob = (ms) => new Promise(r => { const done = () => { clearTimeout(t); arrived.off('job', done); r(); }; const t = setTimeout(done, ms); arrived.on('job', done); });
 
 r.get('/next', asyncHandler(async (req, res) => {
   if (!deviceOk(req)) { await wrongKeyKnock(); throw new HttpError(403, 'Wrong device key'); }
@@ -137,7 +148,8 @@ r.get('/next', asyncHandler(async (req, res) => {
     let gone = false;
     req.on('close', () => { gone = true });              // the helper hung up: stop looking
     while (!job && !gone && Date.now() < until) {
-      await nap(LOOK_EVERY);
+      await napOrJob(Math.min(LOOK_EVERY, Math.max(0, until - Date.now())));
+      if (gone) break;
       job = await takeOne();
     }
     if (gone) return;
@@ -178,6 +190,7 @@ r.post('/:id/again', regalAuth, asyncHandler(async (req, res) => {
   const { rows: [row] } = await query(
     `INSERT INTO print_jobs (format, no, copies, html, by_user, from_till) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
     [j.format, j.no, j.copies, j.html, req.regalUser.name, j.from_till]);
+  jobIn();
   res.json({ ok: true, no: j.no, id: Number(row.id) });
 }));
 
