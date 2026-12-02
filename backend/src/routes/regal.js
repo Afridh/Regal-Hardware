@@ -1,7 +1,7 @@
 // API for the Regal front-end (frontend/index.html): the books document store, sign-in, SMS relay.
 import { Router } from 'express';
 import { touchPresence } from '../lib/presence.js';
-import { staffTexts, sendStaffTexts, breakOverTexts } from '../lib/staffTexts.js';
+import { staffTexts, sendStaffTexts, breakOverTexts, lateTexts } from '../lib/staffTexts.js';
 import jwt from 'jsonwebtoken';
 import crypto from 'node:crypto';
 import { query, withTransaction, dbKind } from '../db.js';
@@ -1433,11 +1433,31 @@ const breakWarned = new Set();
 let bwReady = null;
 const bwEnsure = () => (bwReady = bwReady || query(`CREATE TABLE IF NOT EXISTS break_warned (k varchar(80) PRIMARY KEY, at bigint NOT NULL)`)
   .catch(e => { bwReady = null; throw e; }));
+/* Late and not checked in: one text to the person, one to the owner with the names (lib/staffTexts.js lateTexts).
+   Who has been told today is kept in the same table as the breaks, so the five-minute restarts tell nobody twice. */
+async function lateWatch(data) {
+  const lt = lateTexts(data);
+  if (!lt.people.length && !lt.owner.length) return;
+  await bwEnsure();
+  const fresh = async (k) => {
+    if (breakWarned.has(k)) return false;
+    breakWarned.add(k);
+    const { rows: [seen] } = await query(`SELECT k FROM break_warned WHERE k = $1`, [k]);
+    if (seen) return false;
+    await query(`INSERT INTO break_warned (k, at) VALUES ($1, $2)`, [k, Date.now()]).catch(() => {});
+    return true;
+  };
+  const list = [];
+  for (const t of lt.people) if (await fresh('late|' + lt.date + '|' + t.empId)) list.push(t);
+  if (lt.owner.length && await fresh('lateown|' + lt.date)) list.push(...lt.owner);
+  if (list.length) sendStaffTexts(data, list, sendViaProvider);
+}
 async function breakWatch() {
   const hr = +new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Colombo', hour12: false }).split(':')[0];
   if (hr < 7 || hr >= 21) return;
   const { rows: [b] } = await query(dbKind === 'mysql' ? 'SELECT data FROM books WHERE `key` = ?' : 'SELECT data FROM books WHERE key = $1', ['regal']);
   const data = asJson(b && b.data); if (!data) return;
+  try { await lateWatch(data); } catch (e) { console.warn('late watch:', e.message); }
   const keyOf = t => t.date + '|' + t.empId + '|' + t.start;
   const cand = breakOverTexts(data).filter(t => !breakWarned.has(keyOf(t)));
   if (!cand.length) return;

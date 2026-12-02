@@ -3294,6 +3294,8 @@ tr.rowlink button{cursor:pointer}
 /* the labels themselves print black on white at real sizes */
 .lbl{background:#fff;color:#000;border:1px solid #000;font-family:Arial,Helvetica,sans-serif;padding:3mm;
  display:flex;flex-direction:column;gap:1px;page-break-inside:avoid}
+/* "lbl" is also the small heading over a figure on the attendance cards: that one is not a barcode label */
+.bc-metric .lbl{background:none;border:0;padding:0;font-family:inherit;display:block;color:var(--steel)}
 .lbl-s1{width:50mm;height:30mm}
 .lbl-s2{width:38mm;height:25mm}
 .lbl-shelf{width:80mm;height:40mm}
@@ -8610,6 +8612,8 @@ function settings(){
      ${fld('shift.autoPull','','Take the punches down when Attendance is opened, and send punches made here straight up','check')}
      <div class="card" style="margin-top:10px;padding:10px 12px"><b>Texts to staff about their own day</b>
       <div class="muted" style="margin-bottom:6px">Sent to the mobile on their staff card (or their user) the moment the punch comes in — from the shift clock, the fingerprint machine or here. Only for today, and only while sending is on in Settings → Messages.</div>
+      ${fld('msg.staffLate','','When they are late — the shop has opened and they have not checked in (10 minutes after the start)','check')}
+      ${fld('msg.ownerLate','','Tell the owner too — one text with who is not in yet, and who is on leave today','check')}
       ${fld('msg.staffIn','','When they check in — the time, and how late if past the start','check')}
       ${fld('msg.staffBreakOver','','When a break runs past its limit — a warning while they are still away','check')}
       ${fld('msg.staffBreakLate','','When they come back late from a break — how late, and what was allowed','check')}
@@ -9897,9 +9901,76 @@ function salesmanPortalToday(me, st, f){
               <button class="btn tape" style="flex:1;padding:10px 18px" data-act="punchIn" data-id="${me.id}">⚡ Check In Again</button>`:''}
           </div>
         </div>
+        ${myLeaveCard(me)}
+        ${myDetailsCard(me)}
       </div>
     </div>
   `;
+}
+/* A member of staff's own screen (2 Dec 2026): their leave — what is left this month, what they have asked for
+   and the answer — how often they were late this month, and their own details, which they keep up to date
+   themselves: the mobile the shop texts them on, address, NIC, who to call in an emergency, bank account. */
+const MY_FIELDS=[['phone','Mobile','07X XXX XXXX','tel'],['address','Address','where you live','text'],['nic','NIC number','','text'],['dob','Date of birth','','date'],
+  ['emgName','Emergency contact','who to call — name and how they are related','text'],['emgPhone','Their mobile','07X XXX XXXX','tel'],['bankAcc','Bank account','bank, branch and account number — for your pay','text']];
+function myLateMonth(id){ const ym=D(today).slice(0,7); let n=0, mins=0;
+  for(const ds of Object.keys((S.shift&&S.shift.days)||{})){ if(!ds.startsWith(ym)) continue; const f=dayFigures(ds,id); if(f&&f.late>0){ n++; mins+=f.late } }
+  return {n,mins} }
+function myLeaveCard(me){
+  const who=S.user.name, t=D(today), ym=t.slice(0,7), cap=lvAllow(who), used=lvUsed(who,ym), late=myLateMonth(me.id);
+  const mine=lvList().filter(l=>l.who===who&&l.status!=='cancelled'&&l.to>=ym+'-01').sort((a,b)=>b.from.localeCompare(a.from)).slice(0,6);
+  const now=mine.find(l=>l.status==='approved'&&l.from<=t&&l.to>=t);
+  const stTxt={pending:'waiting for a yes',approved:'approved',rejected:'turned down'}, stCol={pending:'#B7791F',approved:'#1E8A5A',rejected:'#B42318'};
+  return `<div class="card my-card" style="margin-top:12px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">My leave</h2>
+      <button class="btn tape sm" data-act="scLeave" data-name="${noteEsc(who)}">🗓 Ask for leave</button></div>
+    <div class="bc-metrics" style="padding:12px;margin:10px 0;grid-template-columns:1fr 1fr 1fr">
+      <div class="bc-metric"><span class="lbl">Left this month</span><span class="val">${cap?Math.max(0,cap-used)+' of '+cap+' day'+(cap===1?'':'s'):'no limit'}</span></div>
+      <div class="bc-metric"><span class="lbl">Taken or asked</span><span class="val">${used} day${used===1?'':'s'}</span></div>
+      <div class="bc-metric"><span class="lbl">Late this month</span><span class="val ${late.n?'late-val':''}">${late.n?late.n+' day'+(late.n===1?'':'s')+' · '+fmtMin(late.mins):'never'}</span></div>
+    </div>
+    ${now?`<div class="bc-notice" style="background:#EFF6FF;border-color:#BFDBFE;color:#1E40AF;margin-bottom:8px">You are on leave today${now.to>t?' — back after '+lvNice(now.to):''}.</div>`:''}
+    ${mine.length?mine.map(l=>`<div class="lv-row"><span class="lv-dot" style="--c:${stCol[l.status]||'#64748B'}"></span><div><b>${l.from===l.to?lvNice(l.from):lvNice(l.from)+' → '+lvNice(l.to)}</b> · ${escM((LEAVE_TYPES.find(x=>x[0]===l.type)||[0,l.type])[1])}${l.half?' · half day':''}
+      <small>${l.half?'half a day':lvDayCount(l)+' day'+(lvDayCount(l)===1?'':'s')}${l.reason?' · '+escM(l.reason):''}${l.decidedBy?' · '+escM(l.decidedBy):''}</small></div>
+      <span style="font-weight:700;color:${stCol[l.status]||'#64748B'}">${stTxt[l.status]||escM(l.status)}</span></div>`).join('')
+      :'<div class="muted">No leave asked for this month. The answer to a request comes here and by text to your mobile.</div>'}
+  </div>`;
+}
+function myDetailsCard(me){
+  const u=(S.users||[]).find(x=>String(x.name||'').toLowerCase()===String(S.user.name||'').toLowerCase());
+  const val=k=>k==='phone'?(me.phone||(u&&u.phone)||''):(me[k]||''), missing=MY_FIELDS.filter(f=>!val(f[0])).length;
+  const show=(k,v)=>k==='dob'&&v?new Date(v+'T00:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}):v;
+  return `<div class="card my-card" style="margin-top:12px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">My details</h2>
+      <button class="btn ${missing?'tape':'ghost'} sm" data-act="myDetails" data-id="${me.id}">✎ ${missing===MY_FIELDS.length?'Add my details':'Change'}</button></div>
+    ${missing?`<div class="muted" style="margin-top:4px">${missing} of ${MY_FIELDS.length} not filled in yet — the shop texts you on the mobile here.</div>`:''}
+    <div class="grid2" style="margin-top:10px;gap:8px 14px">${MY_FIELDS.map(([k,l])=>`<div><div class="muted" style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em">${l}</div><div style="font-weight:600;overflow-wrap:anywhere">${val(k)?escM(show(k,val(k))):'<span class="muted" style="font-weight:400">—</span>'}</div></div>`).join('')}</div>
+    ${me.detailsAt?`<div class="muted" style="margin-top:8px;font-size:11.5px">Last changed ${escM(me.detailsAt)}</div>`:''}
+  </div>`;
+}
+function myDetailsModal(id){
+  const e=S.employees.find(x=>x.id===id); if(!e) return;
+  const low=v=>String(v||'').toLowerCase().trim(), mine=low(e.name)===low(S.user.name)||low(e.userName)===low(S.user.name);
+  if(!mine&&!isAdminUser()) return toast('You can only change your own details','warn');
+  const u=(S.users||[]).find(x=>low(x.name)===low(e.userName||e.name));
+  const cur=k=>k==='phone'?(e.phone||(u&&u.phone)||''):(e[k]||'');
+  const m=modal(`<h2>${mine?'My details':noteEsc(e.name)+' — details'}</h2>
+   <div class="muted">Kept on your staff card. Only you, the owner and the admins see them.</div>
+   <div class="grid2" style="margin-top:10px">${MY_FIELDS.map(([k,l,ph,ty])=>`<div class="f"><label>${l}</label><input id="my_${k}" type="${ty}" value="${noteEsc(cur(k))}" placeholder="${noteEsc(ph)}" maxlength="120" autocomplete="off"></div>`).join('')}</div>
+   <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn ghost" data-act="closeModal">Cancel</button><button class="btn tape" id="myOk">Save</button></div>`);
+  const tel=v=>{ let d=String(v||'').replace(/\D/g,''); if(d.startsWith('94')&&d.length===11) d='0'+d.slice(2); return d };
+  m.querySelector('#myOk').onclick=()=>{
+    const got={}; MY_FIELDS.forEach(([k])=>got[k]=(m.querySelector('#my_'+k).value||'').trim());
+    for(const k of ['phone','emgPhone']){ if(!got[k]) continue; got[k]=tel(got[k]);
+      if(!/^0\d{9}$/.test(got[k])){ m.querySelector('#my_'+k).focus(); return toast('A mobile is 10 digits, like 0771234567','warn') } }
+    const changed=MY_FIELDS.filter(([k])=>got[k]!==cur(k)).map(f=>f[1]);
+    if(!changed.length){ m.remove(); return }
+    MY_FIELDS.forEach(([k])=>{ e[k]=got[k] });
+    if(u&&got.phone) u.phone=got.phone;              // the texts and the sign-in code go to the same mobile
+    e.detailsAt=D(today)+' '+hhmm(nowMin())+' by '+S.user.name;
+    try{ logTrail('other',`${e.name}: staff details changed by ${S.user.name} — ${changed.join(', ')}`,{ref:e.code||String(e.id)}) }catch(err){}
+    if(mine&&!isAdminUser()) try{ notify('people',`${e.name} changed their details: ${changed.join(', ')}`,'payroll',{forApprovers:true}) }catch(err){}
+    m.remove(); persist(true); render(); toast('Saved','ok');
+  };
 }
 
 /* The Today board, drawn the way the Shift Clock at /shift draws it, so the two screens look and read
@@ -10010,7 +10081,7 @@ function scCard({e,st,f,r,key},i){
     ${st==='leave_pending'?`<div class="sc-ask"><b>Asking to leave early</b> — ${noteEsc(r.leaveEarly.reason||'personal')}${r.leaveEarly.requestedAt?` (${noteEsc(r.leaveEarly.requestedAt)})`:''}
       ${!isSalesman?`<div style="display:flex;gap:6px;margin-top:8px"><button class="sc-btn sm go" data-act="approveLeave" data-id="${id}">✓ Let them go</button><button class="sc-btn sm ghost" data-act="rejectLeave" data-id="${id}">✕ No</button></div>`:''}</div>`:''}
     ${st==='leave_early'?`<div class="sc-ask" style="background:#EFF6FF;border-color:#BFDBFE;color:#1E40AF">Left early at <b>${noteEsc(r.out||'')}</b> — ${noteEsc(r.leaveEarly&&r.leaveEarly.reason||'personal')} (${noteEsc(r.leaveEarly&&(r.leaveEarly.approvedBy||r.leaveEarly.by)||'Admin')})</div>`:''}
-    ${st==='working'?`<div class="sc-breaks">${(shiftSet().breaks||[]).map(b=>`<button class="sc-bk ${taken(b.id)?'done':''}" ${taken(b.id)?'disabled':''} data-act="mealStart" data-id="${id}" data-meal="${b.id}">${taken(b.id)?'✓':icons[b.id]||'⏸'} ${noteEsc(b.name)} <span class="muted">${taken(b.id)?'':(b.mins||'')+'m'}</span></button>`).join('')}${swBtn(r,id)}</div>${swNotice(r,id)}`:''}
+    ${st==='working'?`<div class="sc-breaks">${(shiftSet().breaks||[]).map(b=>`<button class="sc-bk ${taken(b.id)?'done':''}" ${taken(b.id)?'disabled':''} data-act="mealStart" data-id="${id}" data-meal="${b.id}">${taken(b.id)?'✓':icons[b.id]||'⏸'} ${noteEsc(b.name)} <span class="muted">${taken(b.id)?'':(b.mins||'')+'m'}</span></button>`).join('')}<button class="sc-bk" data-act="otherBreak" data-id="${id}">⏸ Other <span class="muted">why?</span></button>${swBtn(r,id)}</div>${swNotice(r,id)}`:''}
     ${st==='break'?(()=>{ const ob=open||{start:hhmm(nowMin()),name:'Break'}, sw=ob.id==='sw', def=(shiftSet().breaks||[]).find(b=>b.id===ob.id), al=def?(+def.mins||0)+(+def.extra||0):0;
       return `<div class="sc-onbreak"><span class="cup">${sw?'🛠':'☕'}</span><div class="ob-t"><b>${sw?'Shop work'+(ob.what?' · '+noteEsc(ob.what):''):noteEsc(ob.name||'Break')}</b><small>since ${scAmpm(ob.start)}${sw?' · counts as work':al?` · ${al} min allowed`:''}</small></div>
         <button class="sc-btn sm tape" data-act="mealEnd" data-id="${id}">Back to work</button></div>` })():''}
@@ -10149,10 +10220,13 @@ function employeeModal(id){
      <select id="emUser"><option value="">— not a till user —</option>${S.users.map(u=>`<option ${e&&e.userName===u.name?'selected':''}>${u.name}</option>`).join('')}</select>
      <div class="muted">Links the roll to the sign-in, so their bills and their hours are the same person.</div></div>
    </div>
+   ${e?`<div class="card" style="padding:8px 12px;margin:6px 0"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>Their own details</b><button class="btn ghost sm" id="emMore">✎ Change</button></div>
+    <div class="muted">${MY_FIELDS.slice(1).map(([k,l])=>e[k]?`${l}: <b style="color:var(--ink)">${escM(e[k])}</b>`:'').filter(Boolean).join(' · ')||'Address, NIC, emergency contact and bank account — not filled in yet. They can add these themselves on their Attendance screen.'}</div></div>`:''}
    <label class="chk" style="flex:0 0 auto"><input type="checkbox" id="emActive" ${!e||e.active!==false?'checked':''}> still working here</label>
    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px">
     <button class="btn ghost" data-act="closeModal">Cancel</button>
     <button class="btn tape" id="emOk">${e?'Save':'Add'}</button></div>`);
+  const more=m.querySelector('#emMore'); if(more) more.onclick=()=>{ m.remove(); myDetailsModal(e.id) };
   m.querySelector('#emOk').onclick=()=>{
     const name=(m.querySelector('#emName').value||'').trim();
     if(!name)return toast('A name is needed');
@@ -11876,6 +11950,7 @@ function applyKeptBooks(kept){
   /* 16 Nov 2026, the owner: the bill messages say "Click the link below to see your invoice:" with the link on its own line —
      in the shop's own wording too, where it still has the old "View your bill:" line */
   if(CFG.msg&&!CFG.msg.clickLink1){ ['cashSale','creditSale','billLink'].forEach(k=>{ const t=CFG.tpl&&CFG.tpl[k]; if(t&&/View your bill:\s*\{link\}/.test(t.text||'')) t.text=String(t.text).replace(/View your bill:\s*\{link\}/,'Click the link below to see your invoice:\n{link}') }); CFG.msg.clickLink1=true }
+  if(CFG.msg&&CFG.msg.staffLate===undefined){ CFG.msg.staffLate=true; CFG.msg.ownerLate=true }   // late, not checked in: the person and the owner are told
   if(CFG.msg&&CFG.msg.staffBreakOver===undefined) CFG.msg.staffBreakOver=true;   // the warning while still on a break
   /* 22 Oct 2026: the breaks the shop allows — breakfast 15 min, lunch 25 min, evening tea 15 min */
   if(S.shift&&S.shift.settings&&Array.isArray(S.shift.settings.breaks)&&!CFG.brkMins22){ CFG.brkMins22=true;
@@ -37441,7 +37516,7 @@ document.addEventListener('click',e=>{
     billIssueParts:()=>billIssueParts(a.dataset.no),
     colReprint:()=>noteReprintAsk(a.dataset.isn),
     shopWork:()=>shopWorkAsk(+a.dataset.id),
-    otherBreak:()=>otherBreakAsk(+a.dataset.id),
+    otherBreak:()=>otherBreakAsk(+a.dataset.id), myDetails:()=>myDetailsModal(+a.dataset.id),
     swYes:()=>shopWorkDecide(+a.dataset.id, true),
     swNo:()=>shopWorkDecide(+a.dataset.id, false),
     confirmAbsent:()=>confirmAbsentModal(+a.dataset.id),

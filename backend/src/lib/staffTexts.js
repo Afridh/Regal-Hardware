@@ -6,6 +6,7 @@
 // Only for today, so correcting an old day sends nothing. Each can be switched off in Settings →
 // Attendance (CFG.msg.staffIn / staffOut / staffBreakLate), and nothing goes when sending is off.
 import { letter } from './letter.js';
+import { leaveCfg, poyaOff, group as leaveGroup } from './leaveRules.js';
 
 const toMin = (t) => { const [h, m] = String(t || '0:0').split(':').map(Number); return (h || 0) * 60 + (m || 0); };
 const nice = (t) => { const m = toMin(t), h = Math.floor(m / 60) % 24, mm = String(m % 60).padStart(2, '0'); return `${h % 12 || 12}:${mm} ${h < 12 ? 'am' : 'pm'}`; };
@@ -74,6 +75,64 @@ export function breakOverTexts(data, nowMs = Date.now()) {
       body: letter(CFG, 'staff', `${first}, your ${what} break time is over — ${allow} min allowed, you have been away ${away} min. Please come back now.`) });
   }
   return out;
+}
+
+/** Late, and not checked in (2 Dec 2026). Ten minutes after the start (and the grace) anyone who should be in and
+ *  is not gets one text; the owner gets one text with who is not in yet and who is on leave today.
+ *  Nothing goes on a day the shop is closed (a holiday on the list, the weekly day off, a Poya day everyone has
+ *  off) or before the first person has checked in — so a holiday the server does not know about texts nobody.
+ *  Left out: directors and the owner, anyone on approved leave or marked absent, and anyone who has not punched
+ *  at all in the last two weeks (someone on the roll who does not use the clock). Switches: Settings →
+ *  Attendance (CFG.msg.staffLate, CFG.msg.ownerLate). The caller sends each only once (regal.js lateWatch). */
+export function lateTexts(data, nowMs = Date.now()) {
+  const S = data?.S || {}, CFG = data?.CFG || {}, msg = CFG.msg || {};
+  const date = new Date(nowMs).toLocaleDateString('en-CA', { timeZone: 'Asia/Colombo' });
+  const none = { date, people: [], owner: [] };
+  if (!msg.live || (msg.staffLate === false && msg.ownerLate === false)) return none;
+  const sh = S.shift || {}, set = sh.settings || {}, days = sh.days || {}, day = days[date] || {};
+  const p = new Date(nowMs).toLocaleTimeString('en-GB', { timeZone: 'Asia/Colombo', hour12: false }).split(':'), nowM = (+p[0]) * 60 + (+p[1]);
+  const due = toMin(set.startTime || '08:00') + (+set.graceMin || 0) + Math.max(1, +set.lateTextMin || 10);
+  if (nowM < due || nowM > due + 180) return none;
+  const c = leaveCfg(CFG);
+  if (!(sh.openDays || []).includes(date)) {
+    if ((sh.holidays || []).some(h => h && h.date === date)) return none;
+    if (set.slCalendar && (set.weeklyOff || []).includes(new Date(date + 'T12:00:00Z').getUTCDay())) return none;
+    if (poyaOff(c, date)) return none;
+  }
+  if (!Object.values(day).some(r => r && r.in)) return none;
+  const low = v => String(v || '').toLowerCase().trim();
+  const since = new Date(nowMs - 14 * 864e5).toLocaleDateString('en-CA', { timeZone: 'Asia/Colombo' });
+  const punches = id => Object.entries(days).some(([d, recs]) => d >= since && d < date && recs && recs[id] && recs[id].in);
+  const onLeave = e => (Array.isArray(S.leaves) ? S.leaves : []).some(l => l && l.status === 'approved' && l.from <= date && l.to >= date && (low(l.who) === low(e.name) || low(l.who) === low(e.userName)));
+  const late = [], off = [];
+  for (const e of (S.employees || [])) {
+    if (!e || e.active === false || !e.name || ['demo', 'demo user'].includes(low(e.name))) continue;
+    const u = (S.users || []).find(x => x && (low(x.name) === low(e.userName) || low(x.name) === low(e.name)));
+    if (u && u.active === false) continue;
+    if (['owner', 'super admin', 'superadmin'].includes(low((u && u.role) || e.position)) || leaveGroup(c, (u && u.name) || e.name) === 'director') continue;
+    const r = day[e.id];
+    if (onLeave(e) || (r && r.status === 'leave')) { off.push(e); continue; }
+    if (r && (r.in || r.status === 'absent')) continue;
+    if (!punches(e.id)) continue;
+    late.push(e);
+  }
+  if (!late.length) return none;
+  const opened = nice(set.startTime || '08:00'), nowT = nice(`${p[0]}:${p[1]}`), people = [], owner = [];
+  if (msg.staffLate !== false) for (const e of late) {
+    const to = phoneOf(S, e); if (!to) continue;
+    people.push({ to, empId: String(e.id), date, name: e.name,
+      body: letter(CFG, 'staff', `${String(e.name).split(' ')[0]}, the shop opened at ${opened} and you have not checked in yet — it is ${nowT}. You are late. Please check in as soon as you arrive.`) });
+  }
+  if (msg.ownerLate !== false) {
+    const body = `Not in by ${nowT}: ${late.map(e => e.name).join(', ')}.${off.length ? ` On leave today: ${off.map(e => e.name).join(', ')}.` : ''}`;
+    const seen = new Set();
+    for (const raw of String((CFG.shop || {}).owner || '').split(/[,;\s]+/)) {
+      let d = raw.replace(/\D/g, ''); if (d.startsWith('94') && d.length === 11) d = '0' + d.slice(2);
+      if (!/^07\d{8}$/.test(d) || seen.has(d)) continue;
+      seen.add(d); owner.push({ to: d, date, name: 'the owner', body: letter(CFG, 'owner', body) });
+    }
+  }
+  return { date, people, owner };
 }
 
 /** Send them, one after another, without holding up the punch. */
