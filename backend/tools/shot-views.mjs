@@ -25,8 +25,9 @@ const views = (process.argv[3] && process.argv[3] !== '-' ? process.argv[3].spli
 const all = await pg.evaluate(() => [...document.querySelectorAll('nav button[data-view]')].map(b => b.dataset.view));
 console.log('views:', all.join(','));
 for (const v of views || all) {
-  await pg.evaluate((v, dark, skin) => { document.querySelectorAll('.modal').forEach(m => m.remove()); const S = window.eval('S'), CFG = window.eval('CFG'); if (skin) CFG.skin = skin; S.view = v; document.documentElement.classList.toggle('dark', dark); window.eval('render')() }, v, dark, skin);
-  await wait(700); await shot((dark ? 'dark-' : '') + v);
+  await pg.evaluate((v, dark, skin) => { document.querySelectorAll('.modal').forEach(m => m.remove()); const S = window.eval('S'), CFG = window.eval('CFG'); localStorage.setItem('ezy_skin_next', skin === 'next' ? '1' : '0'); localStorage.setItem('ezy_skin', skin === 'classic' ? 'classic' : 'glass'); document.body.classList.toggle('glass', skin !== 'classic'); document.documentElement.classList.toggle('glass', skin !== 'classic'); if (v === 'pos' && !S.pos.lines.length) { const src = S.sales.filter(x => !x.cancelled && (x.lines || []).length).slice(-4); S.pos.lines = src.flatMap(x => x.lines.map(l => ({ ...l }))).slice(0, 5); S.pos.sel = 0 } S.view = v; document.documentElement.classList.toggle('dark', dark); window.eval('render')() }, v, dark, skin);
+  await wait(700); await shot((dark ? 'dark-' : '') + v + (skin ? '-' + skin : ''));
 }
+await pg.evaluate(() => { localStorage.removeItem('ezy_skin_next'); localStorage.removeItem('ezy_skin') });
 if (errs.length) console.log('ERRORS', errs.join(' | ').slice(0, 400));
 await b.close();
