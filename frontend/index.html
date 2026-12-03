@@ -7157,9 +7157,10 @@ function addSupplierDamage({pid,sid,qty,reason,note,date=D(today)}){
   const p=P(pid); if(!p) throw new Error('Pick an item');
   const s=SU(sid); if(!s) throw new Error('Which supplier is it going back to?');
   if(!(qty>0)) throw new Error('Quantity must be above zero');
-  if(qty>p.stock+1e-9) throw new Error(`Only ${fq(p.stock)} ${p.unit} of ${p.name} on the floor`);
+  /* 3 Dec 2026, the owner: "I can't add a return if the stock is 0". The damaged piece is in his hand whatever the
+     books say, so the return is taken; the books go below what they showed and the form says so. */
   const v=+(qty*p.cost).toFixed(2);
-  const d={no:next('DMG'),date,pid,sid,qty,reason,note:note||'',value:v,cost:p.cost,
+  const d={no:next('DMG'),date,pid,sid,qty,reason,note:note||'',value:v,cost:p.cost,...(qty>p.stock+1e-9?{short:+(qty-Math.max(0,p.stock)).toFixed(3)}:{}),
     status:'held',by:S.user.name,events:[{at:Date.now(),what:'Put in the damage bin',by:S.user.name}]};
   d.serial=damageSerial(d);
   S.damages.push(d);
@@ -32214,7 +32215,8 @@ function damageModal(o){ o=o||{};
   let pid=null;
   const it=m.querySelector('#dmItem'), hits=m.querySelector('#dmHits');
   const worth=()=>{ const p=pid?P(pid):null; const q=+m.querySelector('#dmQty').value||0;
-    m.querySelector('#dmVal').textContent=p?fmt(q*p.cost):'—' };
+    m.querySelector('#dmVal').textContent=p?fmt(q*p.cost):'—';
+    m.querySelector('#dmMsg').innerHTML=p&&q>p.stock+1e-9?`The books show only <b>${fq(p.stock)} ${p.unit}</b> of ${escM(p.name)}. The return is still added — the stock on the books becomes ${fq(+(p.stock-q).toFixed(3))}; correct the count afterwards if the books were wrong.`:'' };
   it.oninput=()=>{ const q=it.value.trim().toLowerCase(); pid=null; worth();
     if(q.length<2){ hits.innerHTML=''; return }
     const exact=(p)=>String(p.num||'')===q||String(p.barcode||'')===q||String(p.barcode2||'')===q||String(p.short||'').toLowerCase()===q||String(p.code||'').toLowerCase()===q;

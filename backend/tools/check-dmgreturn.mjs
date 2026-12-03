@@ -103,14 +103,20 @@ const ph2 = await pg.evaluate(async () => { const S = window.eval('S'), p = S.pr
   const f0 = window.fetch; window.fetch = (u, o) => /stockup\/damage\/claim/.test(String(u)) ? Promise.resolve(new Response(JSON.stringify({ ok: true, mine: false }), { status: 200, headers: { 'Content-Type': 'application/json' } })) : f0(u, o);
   await window.eval('dmgPhoneTake')(); window.fetch = f0; const left = S.damages.length === n0 && S.phoneDamages.find(x => x.id === 'pdtest2').status === 'pending';
   S.phoneDamages = S.phoneDamages.filter(x => x.id !== 'pdtest2');
-  const e = { id: 'pdtest3', who: 1, by: 'Nimal', pid: p.id, name: p.name, unit: p.unit, qty: p.stock + 50, reason: 'Broken in the box', sid: 0, at: '2026-12-03 10:06', status: 'pending' }; S.phoneDamages.push(e);
+  const e = { id: 'pdtest3', who: 1, by: 'Nimal', pid: 99999901, name: p.name, unit: p.unit, qty: 1, reason: 'Broken in the box', sid: 0, at: '2026-12-03 10:06', status: 'pending' }; S.phoneDamages.push(e);
   const out = window.eval('dmgPhoneBook')(e); window.eval('dmgTab="open"'); window.eval('go')('damages'); const main = document.querySelector('main').innerText;
   return { left, bad: !out && e.status === 'problem', why: e.why, card: /From phones/i.test(main) && /Take it in/i.test(main), needs: window.eval('acNeeds')().dmg.some(x => x.id === 'pdtest3') } });
 ok(ph2.left, 'a till that was not given it leaves it alone (so it is booked once)');
 ok(ph2.bad && ph2.card && ph2.needs, 'one that cannot be booked waits under "From phones", and the accounts desk is told', ph2.why);
 await shot('dmgreturn-phones');
-const ph3 = await pg.evaluate(() => { const S = window.eval('S'), e = S.phoneDamages.find(x => x.id === 'pdtest3'); e.qty = 1; window.eval('render')();
+const ph3 = await pg.evaluate(() => { const S = window.eval('S'), e = S.phoneDamages.find(x => x.id === 'pdtest3'); e.pid = window._pid; window.eval('render')();
   document.querySelector('[data-act="dmgPhoneIn"][data-id="pdtest3"]').click(); return { st: e.status, ref: e.ref } });
 ok(ph3.st === 'posted' && /^DMG/.test(ph3.ref || ''), 'put right, "Take it in" books it', ph3.ref);
+// nothing on the books: the return is still taken (the owner, 3 Dec 2026)
+const z = await pg.evaluate(() => { const S = window.eval('S'), p = S.products.find(x => x.id === window._pid), was = p.stock; p.stock = 0; window.eval('damageModal')({ sid: window._sid });
+  const it = document.querySelector('#dmItem'); it.value = String(p.num || p.code); it.oninput(); document.querySelector('#dmHits [data-pid]').click();
+  const msg = document.querySelector('#dmMsg').innerText, n0 = S.damages.length; document.querySelector('#dmOk').click(); const d = S.damages[S.damages.length - 1];
+  const r = { msg, added: S.damages.length === n0 + 1, short: d.short, stock: p.stock }; p.stock = was; return r });
+ok(/books show only 0/i.test(z.msg) && z.added && z.short === 1 && z.stock === -1, 'with nothing on the books the return is still added, and the form says the books go below', z.msg.slice(0, 80));
 ok(!errs.length, 'no script errors', errs.join(' | ').slice(0, 300));
 await b.close(); console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
