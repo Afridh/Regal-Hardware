@@ -27838,6 +27838,7 @@ function custModal(id,preset){
    <div class="f" style="max-width:260px"><label>Category <span class="muted">(for the collector's lists)</span></label><select id="cmCat"><option value="">— none —</option>${custCats().map(k=>`<option ${c&&c.cat===k?'selected':''}>${noteEsc(k)}</option>`).join('')}<option value="__new">+ A new category…</option></select></div>
    <div class="f" style="max-width:260px"><label>Ledger No <span class="muted">(their page in the ledger book)</span></label><input id="cmLedger" value="${c?escM(c.ledger||''):''}" placeholder="e.g. 45 or L-12"></div>
    <div class="f" style="max-width:260px"><label>VAT No <span class="muted">(a VAT-registered business — printed on its tax invoices)</span></label><input id="cmTin" value="${c?escM(c.tin||''):''}" placeholder="e.g. 114567890-7000"></div>
+   <label class="chk" style="margin:4px 0 10px"><input type="checkbox" id="cmNoOut" ${c&&c.billNoOut?'checked':''}> Bills print <b>without the previous outstanding</b> <span class="muted">(government offices — the invoice amount only)</span></label>
    <div class="f"><label>Notes for the counter</label><textarea id="cmNotes" rows="2" placeholder="e.g. pays by cheque at month end · ask for Sunil">${c?(c.notes||''):''}</textarea></div>
    <div class="muted" id="cmMsg"></div>
    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn ghost" data-act="closeModal">Cancel</button><button class="btn tape" id="cmOk">${c?'Save':'Add customer'}</button></div>`);
@@ -27876,12 +27877,12 @@ Use the same number for ${name||'this customer'} too?`)){ g('cmPhone').focus(); 
       if(termsChanged&&needsApproval('custTerms')){
         asks.push(requestApproval('custTerms',`Change ${c.name}'s terms: limit ${fmt(c.limit)} → ${fmt(limit)}, ${lvlTxt(c.level)} → ${lvlTxt(level)} prices`,`outstanding ${fmt(partyBal('C',c.id))} now`,{cid:c.id,limit,level}));
       } else if(termsChanged){ Object.assign(c,{level,limit}) }
-      const ledgerChanged=(c.ledger||'')!==ledger||(c.tin||'')!==tin||(c.cat||'')!==cat||(c.phone2||'')!==phone2||!!c.phone2Sms!==phone2Sms; c.ledger=ledger;
-      if(phone2){ c.phone2=phone2; c.phone2Sms=phone2Sms } else { delete c.phone2; delete c.phone2Sms } if(tin) c.tin=tin; else delete c.tin; if(cat) c.cat=cat; else delete c.cat;
+      const ledgerChanged=!!c.billNoOut!==g('cmNoOut').checked||(c.ledger||'')!==ledger||(c.tin||'')!==tin||(c.cat||'')!==cat||(c.phone2||'')!==phone2||!!c.phone2Sms!==phone2Sms; c.ledger=ledger;
+      if(phone2){ c.phone2=phone2; c.phone2Sms=phone2Sms } else { delete c.phone2; delete c.phone2Sms } if(tin) c.tin=tin; else delete c.tin; if(cat) c.cat=cat; else delete c.cat; if(g('cmNoOut').checked) c.billNoOut=true; else delete c.billNoOut;
       m.remove(); render();
       if(asks.length) return;                                  // requestApproval has already said so
       toast(changed.length||termsChanged||ledgerChanged?'Saved':'Nothing changed'); return }
-    const nc={id:Math.max(0,...S.customers.map(x=>x.id))+1,code:'C'+String(S.customers.length+1).padStart(4,'0'),name,phone,...(phone2?{phone2,phone2Sms}:{}),address:addr,email,level,limit,notes,ledger,...(tin?{tin}:{}),...(cat?{cat}:{}),portal:false,lastLogin:null,points:0};
+    const nc={id:Math.max(0,...S.customers.map(x=>x.id))+1,code:'C'+String(S.customers.length+1).padStart(4,'0'),name,phone,...(phone2?{phone2,phone2Sms}:{}),address:addr,email,level,limit,notes,ledger,...(tin?{tin}:{}),...(cat?{cat}:{}),...(g('cmNoOut').checked?{billNoOut:true}:{}),portal:false,lastLogin:null,points:0};
     S.customers.push(nc); custSel=nc.id; custQ=''; custFilter='all'; custTab='overview'; m.remove(); render(); toast(`${name} added`);
   };
   g('cmOk').onclick=save;
@@ -28747,6 +28748,10 @@ function billdesignAfter(){
    read from that came out as a cash bill with no credit lines at all. The sale keeps what went on credit,
    what was paid and what was owed before it; a bill from before that kept them works it out from what
    was taken at the till. (26 Oct 2026) */
+/* 3 Dec 2026, the owner: a government office must be given a bill that shows the invoice amount only — no previous
+   outstanding, no total outstanding. A customer can be marked so (their bills always print that way), and any one
+   bill can be switched on its own from the bill window; the bill's own choice wins. Nothing in the books changes. */
+const billNoOut=(inv)=>!!inv&&(inv.noOut!=null?!!inv.noOut:!!((typeof C==='function'&&C(inv.customerId))||{}).billNoOut);
 function billAsSold(inv){
   if(!inv||inv.docKind) return inv;
   const tillPays=(inv.pays||[]).filter(p=>p.method!=='CREDIT'), onAcct=(inv.pays||[]).some(p=>p.method==='CREDIT')||inv.type==='CREDIT';
@@ -28819,9 +28824,9 @@ function billHtml(inv,f='a5'){
      <div class="sb-net"><span>Invoice Total Rs.</span><i>:</i><b>${money2(inv.total)}</b></div>
      <div class="sb-stars">${'*'.repeat(46)}</div>${vatOn()?`<div class="sb-tot"><span>Incl. VAT ${+CFG.tax.rate}% Rs.</span><i>:</i><b>${money2(vatIn(inv.total))}</b></div><div class="sb-tot"><span>VAT Reg No</span><i>:</i><b>${escM(CFG.shop.vat)}</b></div>${!walk&&c.tin?`<div class="sb-tot"><span>Customer VAT No</span><i>:</i><b>${escM(c.tin)}</b></div>`:''}`:''}`,
     paid:back?`<div class="sb-tot bold"><span>Taken off the account Rs.</span><i>:</i><b>${money2(back.amt)}</b></div>${back.held>0.005?`<div class="sb-tot"><span>Kept as their credit Rs.</span><i>:</i><b>${money2(back.held)}</b></div>`:''}
-      ${CFG.bill.showOutstanding!==false?`<div class="sb-tot"><span>Previous Outstanding</span><i>:</i><b>${money2(prev)}</b></div><div class="sb-tot"><span>Total Outstanding Rs.</span><i>:</i><b>${money2(after)}</b></div>`:''}`
+      ${CFG.bill.showOutstanding!==false&&!billNoOut(inv)?`<div class="sb-tot"><span>Previous Outstanding</span><i>:</i><b>${money2(prev)}</b></div><div class="sb-tot"><span>Total Outstanding Rs.</span><i>:</i><b>${money2(after)}</b></div>`:''}`
      :credit?`${+inv.usedCredit>0.005?`<div class="sb-tot"><span>From their credit Rs.</span><i>:</i><b>${money2(inv.usedCredit)}</b></div>`:''}<div class="sb-tot"><span>Credit Rs.</span><i>:</i><b>${money2(inv.balance)}</b></div>${inv.paid>0?`<div class="sb-tot"><span>Paid Rs.</span><i>:</i><b>${money2(inv.paid)}</b></div>`:''}
-      ${!walk&&CFG.bill.showOutstanding!==false?`<div class="sb-tot"><span>Previous Outstanding</span><i>:</i><b>${money2(prev)}</b></div><div class="sb-tot"><span>Total Outstanding Rs.</span><i>:</i><b>${money2(prev+inv.balance)}</b></div>`:''}
+      ${!walk&&CFG.bill.showOutstanding!==false&&!billNoOut(inv)?`<div class="sb-tot"><span>Previous Outstanding</span><i>:</i><b>${money2(prev)}</b></div><div class="sb-tot"><span>Total Outstanding Rs.</span><i>:</i><b>${money2(prev+inv.balance)}</b></div>`:''}
       ${inv.reprint&&Math.abs(inv.balanceNow-inv.balance)>0.005?`<div class="sb-tot bold"><span>Outstanding on this bill</span><i>:</i><b>${money2(inv.balanceNow)}</b></div>`:''}`
      :`<div class="sb-tot"><span>${payWord} Payment Rs.</span><i>:</i><b>${money2(inv.paid)}</b></div>${+inv.usedCredit>0.005?`<div class="sb-tot"><span>From their credit Rs.</span><i>:</i><b>${money2(inv.usedCredit)}</b></div>`:''}${inv.paid>inv.total+0.005?`<div class="sb-tot"><span>Change Rs.</span><i>:</i><b>${money2(inv.paid-inv.total)}</b></div>`:''}`,
     barcode:`<div class="sb-bc">${barcode128(inv.no,40)}</div>`,
@@ -28881,7 +28886,7 @@ function billHtml(inv,f='a5'){
   const subH=`<div class="x-box x-sub"><div class="x-bh">SUB TOTAL</div><div class="x-bb"><div><span>Lines</span><b>${inv.lines.length}</b></div><div><span>Quantity</span><b>${fq(qtyAll)}</b></div><div><span>Gross value</span><b>${money2(gross)}</b></div>${disc>0.005?`<div><span>Discount</span><b>− ${money2(disc)}</b></div>`:''}<div class="net"><span>Net</span><b>${money2(inv.total)}</b></div>${vatOn()?`<div><span>Value excl. VAT</span><b>${money2(inv.total-vatIn(inv.total))}</b></div><div><span>VAT ${+CFG.tax.rate}%</span><b>${money2(vatIn(inv.total))}</b></div>`:''}</div></div>`;
   const paidH=back?`<div><span>Taken off the account</span><b>${money2(back.amt)}</b></div>${back.held>0.005?`<div><span>Kept as their credit</span><b>${money2(back.held)}</b></div>`:''}`:dk?`<div><span>Quoted on</span><b>${esc5(inv.date||'')}</b></div><div><span>Holds good for</span><b>${inv.valid||CFG.bill.quoteDays||14} days</b></div>`:credit?`<div><span>Paid now</span><b>${money2(inv.paid)}</b></div>${+inv.usedCredit>0.005?`<div><span>From their credit</span><b>${money2(inv.usedCredit)}</b></div>`:''}<div><span>This bill on credit</span><b>${money2(inv.balance)}</b></div>`
     :`<div><span>${esc5(payWord)} received</span><b>${money2(inv.paid)}</b></div>${+inv.usedCredit>0.005?`<div><span>From their credit</span><b>${money2(inv.usedCredit)}</b></div>`:''}${inv.paid>inv.total+0.005?`<div><span>Change</span><b>${money2(inv.paid-inv.total)}</b></div>`:''}`;
-  const osH=(!walk&&!dk&&on('outstanding')&&(credit||back||prev>0.005))?`<div class="x-box x-osb"><div class="x-bh">ACCOUNT OUTSTANDING</div><div class="x-bb"><div><span>Previous outstanding</span><b>${money2(prev)}</b></div><div><span>${back?'Taken off by this return':'This bill on credit'}</span><b>${back?'− '+money2(back.off):money2(inv.balance)}</b></div><div class="tot"><span>TOTAL OUTSTANDING</span><b>${money2(after)}</b></div></div></div>`:'';
+  const osH=(!walk&&!dk&&on('outstanding')&&!billNoOut(inv)&&(credit||back||prev>0.005))?`<div class="x-box x-osb"><div class="x-bh">ACCOUNT OUTSTANDING</div><div class="x-bb"><div><span>Previous outstanding</span><b>${money2(prev)}</b></div><div><span>${back?'Taken off by this return':'This bill on credit'}</span><b>${back?'− '+money2(back.off):money2(inv.balance)}</b></div><div class="tot"><span>TOTAL OUTSTANDING</span><b>${money2(after)}</b></div></div></div>`:'';
   const vatH=vatOn()&&!dk?`<div><span>Value excl. VAT</span><b>${money2(inv.total-vatIn(inv.total))}</b></div><div><span>VAT ${+CFG.tax.rate}%</span><b>${money2(vatIn(inv.total))}</b></div>`:'';
   const totH=`<div class="x-tot"><div class="x-paid">${paidH}${vatH}</div><div class="x-grand"><span>${dk?dk.label.toUpperCase()+' TOTAL':'INVOICE TOTAL'}</span><b><small>LKR</small> ${money2(inv.total)}</b></div></div>`;
   const termsH=dk?`<div class="x-terms"><b>Note:</b> This is a quotation, not a bill. Prices hold for ${inv.valid||CFG.bill.quoteDays||14} days and depend on stock at the time of order.</div>`:`<div class="x-terms">${(on('note')&&B.footer)?`<b>Terms:</b> ${esc5(B.footer.replace('{days}',B.returnDays))}`:''}${noRefundTxt(inv)?`<div class="x-norf">${esc5(noRefundTxt(inv))}</div>`:''}</div>`;
@@ -28921,7 +28926,7 @@ function billSepos(inv,o){
   const cash=inv.paid||0, change=Math.max(0,cash-inv.total);
   const tot=[['Gross Total',money2(gross)],[' - Inv.Discount',money2(disc)],['Net Total',money2(inv.total),'net'],
     ...(dk?[]:back?[['Taken off account',money2(back.amt)],...(back.held>0.005?[['Kept as credit',money2(back.held)]]:[])]:[['Amount Paid',money2(credit?inv.paid:cash)],...(+inv.usedCredit>0.005?[['From their credit',money2(inv.usedCredit)]]:[]),...(credit?[['On Credit',money2(inv.balance)]]:[['CHANGE RS.',money2(change)]])]),
-    ...(!dk&&!walk&&a5On('outstanding')&&(credit||back||prev>0.005)?[['Previous Balance',money2(prev)],['Total Outstanding',money2(after),'net']]:[])];
+    ...(!dk&&!walk&&a5On('outstanding')&&!billNoOut(inv)&&(credit||back||prev>0.005)?[['Previous Balance',money2(prev)],['Total Outstanding',money2(after),'net']]:[])];
   const terms=dk?`This is a quotation, not a bill — prices hold for ${inv.valid||B.quoteDays||14} days`
     :(B.seposLine||`Only Return will be taken within ${B.returnDays||7} days with <b>ONLY THE INVOICE</b>`)+(noRefundTxt(inv)?` · <b class="sp-norf">${e(noRefundTxt(inv))}</b>`:'');
   return `<div class="print a5 sp" data-scale="${scA5}" style="zoom:${scA5};width:calc(100% / ${scA5});min-height:calc(136mm / ${scA5})">
@@ -29564,11 +29569,17 @@ function showInvoice(inv,f){
      <button class="btn ghost sm" data-act="billAmend" data-no="${inv.no}">Correct a line</button>`:''}
      ${inv.cam?`<button class="btn ghost sm" data-act="camBill" data-no="${inv.no}">Counter camera</button>`:''}
      ${inv.total>0.005&&!inv.proof?`<button class="btn ghost sm" data-act="returnGoods" data-no="${inv.no}">Take a return</button>`:''}
+     ${inv.customerId&&inv.customerId!==1&&!inv.docKind?`<button class="btn ${billNoOut(inv)?'tape':'ghost'} sm" id="pvNoOut" title="For government bills: print the invoice amount only, without the previous outstanding">${billNoOut(inv)?'✓ Without outstanding':'Without outstanding'}</button>`:''}
      <button class="btn tape sm" id="pvPrintBtn" data-act="printNow" data-no="${inv.no}" data-f="${curF}">Print ↵</button>
      <button class="btn ghost sm" data-act="closeModal">Close Esc</button></div></div>
    <div id="pvBillBody" style="display:flex;justify-content:center;overflow-x:auto">${billHtml(inv,curF)}</div>
    ${inv.link?`<div class="muted" style="margin-top:8px">Customer copy: ${inv.link}</div>`:''}`);
 
+  { const nb=m.querySelector('#pvNoOut'); if(nb) nb.onclick=()=>{ const on=!billNoOut(inv), kept=S.sales.find(x=>x.no===inv.no);
+      inv.noOut=on; if(kept&&kept!==inv&&!inv.proof) kept.noOut=on;
+      nb.className='btn '+(on?'tape':'ghost')+' sm'; nb.textContent=on?'✓ Without outstanding':'Without outstanding';
+      m.querySelector('#pvBillBody').innerHTML=billHtml(inv,curF); if(!inv.proof) persist(true);
+      toast(on?`${inv.no} prints without the previous outstanding`:`${inv.no} prints with the outstanding again`,'ok') } }
   const switchFmt = (nextF) => {
     if(nextF !== 'r80' && nextF !== 'a5') return;
     curF = nextF;
