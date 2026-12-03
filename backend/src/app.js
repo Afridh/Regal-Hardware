@@ -39,6 +39,7 @@ import dlvRoutes from './routes/deliveries.js';
 import stockupRoutes from './routes/stockup.js';
 import directorRoutes from './routes/directors.js';
 import { maintenanceGate } from './lib/maintenance.js';
+import { demoPage } from './lib/demoPage.js';
 
 if (!process.env.JWT_SECRET) console.error('JWT_SECRET is not set (copy .env.example to .env, or set it in the host\'s environment)');
 
@@ -106,7 +107,12 @@ if (!process.env.VERCEL && fs.existsSync(appDir)) {
   app.get('/', fresh, (_req, res) => res.sendFile(path.join(appDir, 'store.html')));
   app.get(['/classic', '/classic/'], fresh, (_req, res) => res.sendFile(path.join(appDir, 'shop.html')));
   app.get(['/colours', '/colours/', '/colors', '/colors/'], fresh, (_req, res) => res.sendFile(path.join(appDir, 'colours.html')));   // the Colour Studio (1 Dec 2026)
-  app.get(['/demo', '/demo/'], fresh, (_req, res) => res.sendFile(path.join(appDir, 'demo.html')));   // the till's look to try: no sign-in, no server, nothing saved (3 Dec 2026)
+  // the real till to try: no sign-in, no server, nothing saved (3 Dec 2026, lib/demoPage.js)
+  // (/demo/ is sent to /demo: the page's scripts are named relative to it)
+  app.get('/demo', fresh, (req, res, next) => {
+    if (/^\/demo\/(\?|$)/.test(req.originalUrl)) return res.redirect(301, '/demo');
+    try { res.type('html').send(demoPage(appDir)); } catch (e) { next(e); }
+  });
   // /shelf: the same app, opening on the product pictures for the tablet (15 Nov 2026)
   app.get(['/pos', '/pos/', '/shelf', '/shelf/'], fresh, (_req, res) => res.sendFile(path.join(appDir, 'index.html')));
   app.get(['/shift', '/shift/'], fresh, (_req, res) => res.sendFile(path.join(appDir, 'shift.html')));
