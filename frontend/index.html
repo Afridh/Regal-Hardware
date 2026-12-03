@@ -24597,6 +24597,15 @@ function postStockTakeNow(note){
    · Correct the count — what is on the shelf, or how many more or fewer.
    Both are booked as a stock take (STK-…), the labels asked for what came up, and they wait for the owner's
    yes where stock adjustments need one. */
+/* Stock typed on the product's own form (3 Dec 2026, the owner asked for an easy way): added when the item is saved,
+   by the same road as Add stock — booked as a stock take line, and waiting for an admin where that is the rule. */
+function prodAddStock(p,n){
+  const held=(typeof heldMap==='function'?heldMap()[p.id]:0)||0, now=+(p.stock+held).toFixed(3), why='stock added on the product form';
+  if(stockAsk()){ requestApproval('stockAdj',`Add ${fq(n)} ${p.unit||''} to ${p.name} (${fq(now)} → ${fq(+(now+n).toFixed(3))})`,why,{adds:{[p.id]:n},note:`${p.name} — ${why}`},{keep:true});
+    return `${fq(n)} ${p.unit||''} more sent for approval`.replace(/\s+/g,' ') }
+  stkCount={[p.id]:+(now+n).toFixed(3)}; postStockTakeNow(`${p.name} — ${why}`); persist(true); render();
+  return `${fq(n)} ${p.unit||''} added, ${fq(p.stock)} in stock`.replace(/\s+/g,' ');
+}
 function stockAddModal(pid,after){
   const p=P(pid); if(!p) return;
   if(String((S.user||{}).role||'').toLowerCase()==='salesman') return toast('Adding stock is not open to Salesman');
@@ -29601,7 +29610,9 @@ function productModal(pid,opt){
     </section>
     <section class="pm-sec pm-s-stock"><div class="pm-st"><span class="pm-n">4</span>Stock</div>
      <div class="pm-g3">
-      ${p?(pu?`<div class="f"><label>In stock now</label><div style="display:flex;gap:6px"><input value="${fq(p.stock)} ${noteEsc(p.unit||'')}" readonly style="background:var(--panel)"><button type="button" class="btn tape sm" id="puStock2" style="white-space:nowrap">＋ Add stock</button></div></div>`:''):f('popen','Opening stock',0,'number','How many you have now')}
+      ${p?`<div class="f"><label>In stock now</label><input value="${fq(p.stock)} ${noteEsc(p.unit||'')}" readonly tabindex="-1" style="background:var(--panel)"></div>
+      <div class="f"><label>＋ Add stock <span class="muted">(how many more)</span></label><input id="padd" type="number" step="any" min="0" inputmode="decimal" placeholder="0" style="border-color:var(--chip-green,#12613d)"><div class="muted" id="paddSay">Type how many came in — it is added when you save.</div></div>`
+       :f('popen','Stock to start with','','number','How many you have now — leave empty for none','min="0" inputmode="decimal" placeholder="0" style="border-color:var(--chip-green,#12613d)"')}
       ${f('pmin','Reorder level',p?p.min:10,'number','Warns you when stock falls to this')}
       <div class="f"><label>&nbsp;</label><label class="chk"><input type="checkbox" id="pser" ${p&&p.serialised?'checked':''}> every piece has a serial number</label>
        ${pu&&p?`<label class="chk"><input type="checkbox" id="pact" ${p.active!==false?'checked':''}> active — sold at the till</label>`:''}</div>
@@ -29765,6 +29776,8 @@ Save it like that?`)) return bad('pretail','The selling price is below cost — 
     const sendPhoto=pid=>{ if(photo) shopMediaUpload('p:'+pid,photo,900).then(()=>toast('Photo is on the site')).catch(e=>toast('Photo not saved: '+e.message)) };
     if(p){
       sendPhoto(p.id);
+      const addEl=m.querySelector('#padd'), addN=addEl?+(+addEl.value||0).toFixed(3):0;
+      if(addEl&&addEl.value!==''&&!(addN>=0)) return bad('padd','Stock to add cannot be less than nought — to take stock off, use Add stock → Correct the count');
       const priceKeys=['mrp','cost','retail','wholesale','priceA','priceB','priceC','webPrice','tiers'];
       // a product that has never had a price for the site holds no webPrice at all; without
       // this it would read as a change the moment the form was opened
@@ -29776,8 +29789,10 @@ Save it like that?`)) return bad('pretail','The selling price is below cost — 
         const webWas=+(p.webPrice||0), webNow=+(prices.webPrice||0);
         const webPart=webWas===webNow?'' :
           `, on the site ${webWas>0?money2(webWas):'counter price'} → ${webNow>0?money2(webNow):'counter price'}`;
+        if(addN>0) prodAddStock(p,addN);
         return requestApproval('prodPrice',`Change prices of ${p.name}: MRP ${money2(p.mrp)} → ${money2(prices.mrp)}, cost ${money2(p.cost)} → ${money2(prices.cost)}, price ${money2(p.retail)} → ${money2(prices.retail)}, wholesale ${money2(p.wholesale)} → ${money2(prices.wholesale)}${['A','B','C'].map(k=>+(p['price'+k]||0)!==+(prices['price'+k]||0)?`, category ${k} ${+p['price'+k]>0?money2(p['price'+k]):'selling price'} → ${+prices['price'+k]>0?money2(prices['price'+k]):'selling price'}`:'').join('')}${webPart}`,`${p.code} · ${fq(p.stock)} ${p.unit} in stock`,{pid:p.id,prices}), toast(`${p.name}: the new price is NOT on the till yet — it waits for an admin to approve it`,'warn') }
-      const oc=p.cost; Object.assign(p,data); costChanged(p,oc,'changed on the product'); m.remove(); render(); persist(true); toast(`${p.name} saved · selling price ${money2(p.retail)}`,'ok') }
+      const oc=p.cost; Object.assign(p,data); costChanged(p,oc,'changed on the product'); m.remove(); render(); persist(true);
+      const added=addN>0?prodAddStock(p,addN):''; toast(`${p.name} saved · selling price ${money2(p.retail)}${added?' · '+added:''}`,'ok') }
     else{ const np={id:newProdId(),stock:0,...data}; S.products.push(np); sendPhoto(np.id);
       const op=g('popen'); if(op>0){ move(np.id,op,'OPENING','New item',np.cost);
         post(D(today),'Opening stock '+np.code,np.code,[{ac:'1200',dr:+(op*np.cost).toFixed(2)},{ac:'3100',cr:+(op*np.cost).toFixed(2)}]) }
@@ -29786,6 +29801,9 @@ Save it like that?`)) return bad('pretail','The selling price is below cost — 
       else { if(pu){ m._again=true; pmKeep={cat:np.cat==='Others'?'':np.cat,unit:np.unit,dept:np.dept,supplierId:np.supplierId}; productModal(null,{pu:true}) }
         askLabels([{pid:np.id,qty:op>0?op:1}],`${noteEsc(name)} is added.`) } }
   };
+  { const pa=m.querySelector('#padd'), ps=m.querySelector('#paddSay');
+    if(pa&&ps&&p) pa.addEventListener('input',()=>{ const n=+pa.value||0;
+      ps.innerHTML=n>0?`Stock goes <b>${fq(p.stock)} → ${fq(+(p.stock+n).toFixed(3))}</b> ${noteEsc(p.unit||'')} when you save${stockAsk()?' · <span class="rust">an admin approves it first</span>':''}`:'Type how many came in — it is added when you save.' }) }
   if(pu){
     let dirty=false; m.addEventListener('input',e=>{ if(!e.target.closest('.pu-rec')) dirty=true });
     const openP=(id)=>{ if(dirty&&!confirm('Leave this product without saving?')) return; m.remove(); productModal(id,{pu:true}) };
