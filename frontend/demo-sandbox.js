@@ -33,8 +33,8 @@
     throw new Error('demo: storage could not be walled off');
   }
 
-  // signed in as the owner from the start: no sign-in screen
-  local.setItem('regal_user', 'Afridh');
+  // signed in from the start as "Admin" (the owner's account, renamed for the demo by demoPage.js): no sign-in screen
+  local.setItem('regal_user', 'Admin');
   session.setItem('regal_is_demo', '1');
 
   wall('indexedDB', undefined);
@@ -44,11 +44,15 @@
   try { navigator.sendBeacon = function () { return true; }; } catch (e) {}
   try { if (navigator.serviceWorker) Object.defineProperty(navigator, 'serviceWorker', { value: undefined, configurable: true }); } catch (e) {}
 
-  // only the page's own files may be fetched: never /api, never another host (the print helper is localhost:4100)
+  // only the page's own files may be fetched (scripts, styles, pictures, fonts): never /api, never a page of
+  // the real site, never another host (the print helper is localhost:4100, updates are GitHub)
+  var FILE = /\.(js|css|png|jpe?g|webp|avif|gif|svg|ico|woff2?|ttf)$/i;
   function ownFile(url, method) {
     try {
       var u = new URL(String(url), location.href);
-      return u.origin === location.origin && !/^\/(api|reports)(\/|$)/.test(u.pathname) && String(method || 'GET').toUpperCase() === 'GET';
+      if (u.protocol === 'data:' || u.protocol === 'blob:') return true;
+      return u.origin === location.origin && String(method || 'GET').toUpperCase() === 'GET'
+        && FILE.test(u.pathname) && !/^\/(api|reports|uploads|files)(\/|$)/i.test(u.pathname);
     } catch (e) { return false; }
   }
   var realFetch = window.fetch.bind(window);
@@ -79,11 +83,27 @@
 
   // a form posted anywhere would leave the page
   document.addEventListener('submit', function (e) { e.preventDefault(); }, true);
-  // and the page is never left for the real till by its own links
+  // no link takes the visitor to the real site (the till, the shop, a bill's page) or anywhere else
+  function leaves(href) {
+    try {
+      var u = new URL(String(href), location.href);
+      if (u.protocol === 'blob:' || u.protocol === 'data:' || u.protocol === 'javascript:') return false;
+      return !(u.origin === location.origin && u.pathname === location.pathname);   // a #mark on this page is fine
+    } catch (e) { return true; }
+  }
   window.addEventListener('click', function (e) {
     var a = e.target && e.target.closest && e.target.closest('a[href]');
-    if (!a) return;
-    var h = a.getAttribute('href') || '';
-    if (/^\/?(pos|shelf)\b/.test(h.replace(location.origin, ''))) { e.preventDefault(); }
+    if (a && !a.hasAttribute('download') && leaves(a.getAttribute('href'))) { e.preventDefault(); e.stopPropagation(); sayOnce(); }
   }, true);
+  // windows the till opens for printing are blank pages it writes into; any other address is refused
+  var realOpen = window.open.bind(window);
+  window.open = function (url) {
+    if (!url || url === 'about:blank' || /^(blob|data):/i.test(String(url))) return realOpen.apply(window, arguments);
+    sayOnce(); return null;
+  };
+
+  // no signing out of the demo: the buttons are hidden (the functions are switched off by demoPage.js)
+  var st = document.createElement('style');
+  st.textContent = '#logoutBtn,[data-act="navSignOut"],[data-act="csSignOut"],[data-tm="__signout"]{display:none!important}';
+  (document.head || document.documentElement).appendChild(st);
 })();
