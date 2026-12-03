@@ -7151,7 +7151,7 @@ function addExpense({cat,amount,method,bank,desc,date=D(today)}){
    goods, and waits in the bin until it is sent back. What it is worth comes off what we owe them the
    moment it is raised; if they turn it down it becomes a loss then, and not before. */
 function damageSerial(d){ return 'DR' + String(d.no).replace(/\D/g,'').padStart(6,'0') }
-const DMG_STATUS={held:['In the bin','warn'],sent:['Sent back','blue'],credited:['Credited','ok'],
+const DMG_STATUS={held:['In the bin','warn'],sent:['Sent to the company','blue'],credited:['Reduced in a bill','ok'],
   replaced:['Replaced','ok'],refused:['Turned down — our loss','bad']};
 function addSupplierDamage({pid,sid,qty,reason,note,date=D(today)}){
   const p=P(pid); if(!p) throw new Error('Pick an item');
@@ -7167,12 +7167,30 @@ function addSupplierDamage({pid,sid,qty,reason,note,date=D(today)}){
   // it comes off what we owe them: the goods were never ours to keep
   post(date,'Damaged back to '+s.name+' '+d.no,d.no,[{ac:'2100',dr:v,party:{type:'S',id:sid}},{ac:'1200',cr:v}]);
   supSettle(sid,v);
-  notify('stock',`${fq(qty)} ${p.unit} of ${p.name} put aside to go back to ${s.name}`,'damages');
+  notify('stock',`Damage return ${d.no}: ${fq(qty)} ${p.unit} of ${p.name} — back to ${s.name}${reason?' ('+reason+')':''}`,'damages',{forDeskOrBoss:true});
   return d;
 }
-function damageSet(no,status,note){
+function damageSet(no,status,note,x){
   const d=S.damages.find(x=>x.no===no); if(!d) throw new Error('No such damage note');
-  const was=d.status; d.status=status;
+  const was=d.status; x=x||{};
+  let amt=null;
+  if(status==='credited'){ amt=x.amount===undefined||x.amount===''||x.amount===null?+d.value:+x.amount;
+    if(!(amt>=0)||amt>+d.value+0.005) throw new Error(`The amount taken off the bill is between nought and ${fmt(d.value)} — what the goods were worth`) }
+  d.status=status;
+  /* 3 Dec 2026: the company may take the goods back and replace them, or leave the money off one of its bills.
+     Which bill, the credit note and how much are kept on the return. What we owe them went down by the full worth
+     the day the return was raised; if they take off less, the rest is the shop's loss and goes back on what we owe. */
+  if(was==='credited'&&status!=='credited'&&d.creditGap>0.005&&!d.noPost){
+    post(D(today),'Damage '+d.no+' — credit taken back',d.no,[{ac:'2100',dr:d.creditGap,party:{type:'S',id:d.sid}},{ac:'5200',cr:d.creditGap}]);
+    supSettle(d.sid,d.creditGap); d.creditGap=0 }
+  if(status==='credited'){
+    if(was==='credited'&&d.creditGap>0.005&&!d.noPost){ post(D(today),'Damage '+d.no+' — credit changed',d.no,[{ac:'2100',dr:d.creditGap,party:{type:'S',id:d.sid}},{ac:'5200',cr:d.creditGap}]); supSettle(d.sid,d.creditGap); d.creditGap=0 }
+    amt=+amt.toFixed(2); const gap=+(d.value-amt).toFixed(2);
+    d.credit={bill:String(x.bill||''),ref:String(x.ref||'').trim(),amount:amt,at:apStamp(),by:S.user.name};
+    if(gap>0.005&&!d.noPost){ post(D(today),'Damage '+d.no+' — credited less than it was worth',d.no,[{ac:'5200',dr:gap},{ac:'2100',cr:gap,party:{type:'S',id:d.sid}}]);
+      supReopen(d.sid,gap); d.creditGap=gap }
+    note=[`${fmt(amt)} off${d.credit.bill?' bill '+d.credit.bill:' their bills'}`,d.credit.ref&&'credit note '+d.credit.ref,gap>0.005&&`${fmt(gap)} not given — our loss`,note].filter(Boolean).join(' · ');
+  } else if(was==='credited') delete d.credit;
   d.events=(d.events||[]).concat([{at:Date.now(),what:DMG_STATUS[status][0],by:S.user.name,note:note||''}]);
   if(status==='sent') d.sentDate=D(today);
   if(status==='refused'&&was!=='refused'&&!d.noPost){
@@ -7207,7 +7225,7 @@ const damageOpen=(sid)=>S.damages.filter(d=>d.sid===sid&&['held','sent'].include
    texted. While a supplier has a return open, payments to them are held (CFG.dmg.holdPay): the owner
    can still pay anyway, and it is written in the trail. The supplier sees every return on their page
    and can answer it there (services: routes/supplier.js, kind 'dmgreply'). */
-const dmgCfg=()=>({holdPay:true,textSup:true,...(CFG.dmg||{})});
+const dmgCfg=()=>({holdPay:true,textSup:true,labels:3,...(CFG.dmg||{})});
 const dmgHold=(sid)=>dmgCfg().holdPay===false||!featOn('dmghold')?[]:damageOpen(sid);
 const dmgDays=(d)=>Math.max(0,Math.round((new Date(D(today))-new Date(d.date))/864e5));
 const dmgOwner=()=>!!(S.user&&['Super Admin','Owner','Admin'].includes(S.user.role));
@@ -7228,7 +7246,7 @@ function addWarrantyReturn({pid,sid,qty=1,fault='',cid=null,bill='',serial='',bu
     d={no:next('DMG'),date:D(today),pid,sid,qty,reason:'Warranty — faulty',note:note||'',value:+(qty*p.cost).toFixed(2),cost:p.cost,
       status:'held',by:S.user.name,noPost:true,custWait:true};
     d.serial=damageSerial(d); S.damages.push(d);
-    notify('stock',`${p.name} taken back under warranty — ${(C(cid)||{}).name||'a customer'} waits for ${SU(sid).name}'s replacement`,'damages');
+    notify('stock',`${p.name} taken back under warranty — ${(C(cid)||{}).name||'a customer'} waits for ${SU(sid).name}'s replacement`,'damages',{forDeskOrBoss:true});
   }
   Object.assign(d,{src:'warranty',cid:cid||null,bill:bill||'',itemSerial:serial||'',buyDate:buyDate||'',warrantyTo:warrantyTo||'',fault:String(fault).trim()});
   d.events=[{at:Date.now(),what:giveNow?'Taken back from the customer — a replacement given from the shelf':'Taken back from the customer — they wait for the supplier\'s replacement',by:S.user.name}];
@@ -7271,6 +7289,89 @@ function dmgTellSup(nos,how){
     d.events=(d.events||[]).concat([{at:Date.now(),what:`${s.name} told by ${how==='wa'?'WhatsApp':'text'}`,by:S.user.name}]) });
   persist(true); render(); toast(`${s.name} told about ${list.length} return${list.length===1?'':'s'}`,'ok'); return true;
 }
+/* 3 Dec 2026, the owner: a return should be easy to add, the supplier and the owner told, and three labels printed
+   for each return — from a till or from a phone. dmgAfter does all of that once a return is on the books. */
+const dmgLabelN=()=>Math.max(1,Math.min(20,Math.round(+dmgCfg().labels||3)));
+function dmgTagOf(d){
+  const p=P(d.pid)||{}, s=SU(d.sid)||{}, base=String(d.serial||d.no), short='D'+(+String(d.no).replace(/\D/g,'')||0);   // the barcode carries the short form, so its bars stay wide on 33 mm
+  return (i,n)=>({head:'DAMAGED · RETURN',code:short+'-'+i,l1:base+'-'+i,l2:String(p.name||'').toUpperCase(),l3:`${d.no} · ${i} of ${n} · To: ${s.name||''}`});
+}
+function dmgLabelsSend(no,n){ const d=S.damages.find(x=>x.no===no); if(!d) return; return rollTagsSend(dmgTagOf(d),n||dmgLabelN()) }
+function dmgAfter(d){
+  const s=SU(d.sid)||{};
+  try{ dmgLabelsSend(d.no) }catch(e){}
+  if(dmgCfg().textSup!==false){
+    const mail=typeof isEmail==='function'&&isEmail(s.email);
+    if(s.phone) dmgTellSup([d.no],'sms');
+    if(mail){ try{ mailText(s.email.trim(),dmgText([d])); d.told=(d.told||[]).concat([{at:apStamp(),how:'mail',by:S.user.name}]);
+      d.events=(d.events||[]).concat([{at:Date.now(),what:`${s.name} told by email`,by:S.user.name}]) }catch(e){} }
+    if(!s.phone&&!mail) toast(`${s.name||'The supplier'} has no mobile or email on file — they were not told`,'warn');
+  }
+  persist(true);
+}
+/* Returns sent from a phone (regalhw.lk/stockup → Damaged, routes/stockup.js) wait in S.phoneDamages. The first till
+   that is signed in takes each one — the server lets only one till have it — books it as any return, and prints its
+   labels through the helpers. One that cannot be booked (no stock on the books, no supplier) stays on the Damage
+   returns page to be put right by hand. */
+const phoneDmgs=()=>{ if(!Array.isArray(S.phoneDamages)) S.phoneDamages=[]; return S.phoneDamages };
+const phoneDmgWaiting=()=>phoneDmgs().filter(e=>e.status==='pending'||e.status==='problem'||(e.status==='taking'&&Date.now()-(+e.takenAt||0)>180000));
+function dmgPhoneBook(e){
+  const p=P(e.pid); let sid=+e.sid||0; if(!SU(sid)){ const ls=p?lastSupplier(p.id):null; sid=ls?ls.id:0 }
+  const done=(S.damages||[]).find(d=>d.phone===e.id);
+  if(done){ Object.assign(e,{status:'posted',ref:done.no}); persist(true); return done }
+  try{
+    if(!p) throw new Error('the item is not on the list any more');
+    if(!SU(sid)) throw new Error('no supplier was chosen — pick the supplier');
+    const d=addSupplierDamage({pid:p.id,sid,qty:+e.qty,reason:e.reason||'Other',note:e.note||''});
+    d.by=e.by; d.phone=e.id; d.events=[{at:Date.now(),what:'Added from the phone by '+e.by,by:e.by}];
+    Object.assign(e,{status:'posted',ref:d.no,postedAt:apStamp(),why:''});
+    persist(true); render(); toast(`${d.no} from ${e.by}'s phone — its labels are printing`,'ok'); dmgAfter(d); return d;
+  }catch(x){ const first=e.status!=='problem'; Object.assign(e,{status:'problem',why:x.message});
+    if(first) notify('stock',`A damage return from ${e.by}'s phone could not be added — ${e.name}: ${x.message}`,'damages',{forDeskOrBoss:true});
+    persist(true); render(); return null }
+}
+let dmgTaking=false;
+async function dmgPhoneTake(){
+  if(dmgTaking||!window.S||!S.user||!S.user.name||document.querySelector('#lockScreen')||!window.regalBridge||!regalBridge.token()) return;
+  const ids=phoneDmgs().filter(e=>e.status==='pending').map(e=>e.id); if(!ids.length) return;
+  dmgTaking=true;
+  try{ for(const id of ids){
+    let mine=false;
+    try{ const r=await fetch('/api/stockup/damage/claim',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+regalBridge.token()},body:JSON.stringify({id,till:S.terminal||''})});
+      const j=await r.json().catch(()=>({})); mine=!!(r.ok&&j.ok&&j.mine) }catch(x){}
+    if(!mine) continue;
+    const e=phoneDmgs().find(x=>x.id===id); if(e&&e.status!=='posted') dmgPhoneBook(e);
+  } } finally{ dmgTaking=false }
+}
+setTimeout(()=>{ try{ dmgPhoneTake() }catch(e){} },15000);
+setInterval(()=>{ try{ dmgPhoneTake() }catch(e){} },45000);
+function dmgPhoneCard(){
+  const list=phoneDmgWaiting(); if(!list.length) return '';
+  const sups=S.suppliers.filter(x=>x.active!==false);
+  return `<div class="card" style="margin-top:10px;border-left:4px solid var(--chip-amber,#B7791F)"><b style="font-size:15px">From phones — ${list.length} to take in</b>
+   <span class="muted"> · they are taken in by themselves; one that could not be is put right here</span>
+   <div style="overflow-x:auto;margin-top:8px"><table><tr><th>Sent</th><th>Item</th><th class="n">Qty</th><th>What is wrong</th><th>Back to</th><th></th></tr>
+   ${list.map(e=>{ const p=P(e.pid), sid=SU(+e.sid)?+e.sid:((p&&lastSupplier(p.id))||{}).id||0;
+     return `<tr><td>${escM(e.by||'')}<div class="muted">${escM(String(e.at||'').slice(5))}</div></td><td><b>${escM(e.name||'')}</b>${e.why?`<div class="rust">${escM(e.why)}</div>`:e.status==='pending'?'<div class="muted">waiting for a till</div>':''}${p?`<div class="muted">${fq(p.stock)} ${escM(p.unit||'')} on the books</div>`:''}</td>
+      <td class="n">${fq(e.qty)}</td><td>${escM(e.reason||'')}${e.note?`<div class="muted">${escM(e.note)}</div>`:''}</td>
+      <td><select data-pdsup style="min-width:150px"><option value="0">— pick —</option>${sups.map(x=>`<option value="${x.id}" ${x.id===sid?'selected':''}>${escM(x.name)}</option>`).join('')}</select></td>
+      <td style="white-space:nowrap;text-align:right"><button class="btn tape sm" data-act="dmgPhoneIn" data-id="${esA(e.id)}">Take it in · print labels</button> <button class="btn ghost sm" data-act="dmgPhoneDrop" data-id="${esA(e.id)}">Drop</button></td></tr>` }).join('')}
+   </table></div></div>`;
+}
+/* a supplier's returns on the supplier's own page: what is open, how each one ended, and a way to add one */
+function supDmgCard(s){
+  const all=(S.damages||[]).filter(d=>d.sid===s.id), open=all.filter(d=>['held','sent'].includes(d.status)), done=all.filter(d=>!['held','sent'].includes(d.status)).slice(-8).reverse();
+  const row=(d)=>{ const p=P(d.pid)||{}, o=['held','sent'].includes(d.status);
+    return `<tr><td><b>${d.no}</b><div class="muted">${d.date}</div></td><td>${escM(p.name||'—')}<div class="muted">${escM(d.fault||d.reason||'')}${d.note?' · '+escM(d.note):''}</div></td>
+     <td class="n">${fq(d.qty)} ${escM(p.unit||'')}</td><td class="n">${fmt(d.value)}</td>
+     <td><span class="tag ${DMG_STATUS[d.status][1]}">${DMG_STATUS[d.status][0]}</span>${dmgEndWord(d)}${o?`<div class="muted">${dmgDays(d)} day${dmgDays(d)===1?'':'s'}</div>`:''}</td>
+     <td style="white-space:nowrap;text-align:right"><button class="btn ghost sm" data-act="dmgLabel" data-no="${d.no}">Labels</button> <button class="btn ${o?'tape':'ghost'} sm" data-act="dmgMove" data-no="${d.no}">${o?'Settle':'Change'}</button></td></tr>` };
+  return `<div class="card" id="supDmgCard" style="margin:10px 0"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><b style="font-size:15px">Damage returns${open.length?` — ${open.length} open · ${fmt(open.reduce((a,d)=>a+(+d.value||0),0))}`:''}</b>
+    <span style="display:flex;gap:6px"><button class="btn tape sm" data-act="dmgNew" data-sid="${s.id}">+ Damage return</button>${all.length?`<button class="btn ghost sm" data-act="supDamage" data-id="${s.id}">See them all (${all.length})</button>`:''}</span></div>
+   ${all.length?`<div style="overflow-x:auto;margin-top:8px"><table class="tbl"><tr><th>Return</th><th>Item</th><th class="n">Qty</th><th class="n">Worth</th><th>Where it is</th><th></th></tr>${open.slice().reverse().map(row).join('')}${done.map(row).join('')}</table></div>`
+     :'<div class="muted" style="margin-top:6px">Nothing of theirs has come back damaged.</div>'}</div>`;
+}
+const dmgEndWord=(d)=>d.status==='credited'&&d.credit?`<div class="muted">${fmt(d.credit.amount)} off ${d.credit.bill?'bill '+escM(d.credit.bill):'their bills'}${d.credit.ref?' · CN '+escM(d.credit.ref):''}</div>`:'';
 /* the customer's slip on the 80mm roll: what was taken back, what they got (or wait for), and the code */
 function dmgSlip(no){
   const d=S.damages.find(x=>x.no===no); if(!d) return;
@@ -7359,7 +7460,7 @@ function warrantyModal(){
       toast(`${d.no} taken back — ${d.custWait?'the customer waits for the supplier':'replacement given'}`,'ok');
       if(g('wrText').checked) dmgTellSup([d.no]);
       if(g('wrSlip').checked) dmgSlip(d.no);
-      if(g('wrLbl').checked) damageLabel(d.no);
+      if(g('wrLbl').checked) dmgLabelsSend(d.no);
     }catch(e){ g('wrMsg').textContent=e.message }
   };
   g('wrSold').focus();
@@ -7558,7 +7659,7 @@ const CFG={
  // deliveries: the usual charge, the time slots, and whether the customer is texted when it is on the way
  dlv:{charge:0,slots:['Morning','Afternoon','Evening'],sms:true},
  // damage & warranty returns: hold supplier payments while one is open; text the supplier when one is raised
- dmg:{holdPay:true,textSup:true},
+ dmg:{holdPay:true,textSup:true,labels:3},
  trade:{rate:2,sms:true,kinds:['Mason','Electrician','Plumber','Carpenter','Painter','Welder','Tile layer','Contractor','Other']},
  tpl:{
   cashSale:{label:'Cash bill',vars:'{shop} {invoice} {total} {link} {customer}',
@@ -11741,7 +11842,7 @@ function webTheme(){ const t=S.web.theme=S.web.theme&&typeof S.web.theme==='obje
    print jobs — is cleared by POST /api/books/regal/fresh-start. Every earlier revision of the books stays in
    the server's history, so the owner can still roll back. */
 const FRESH_CLEAR=['sales','purchases','payments','expenses','damages','movements','journal','cheques','docs','orders','prns','stocktakes','counts','serials','jobs','notices',
-  'payruns','advances','vouchers','transfers','notif','approvals','messages','trail','audit','issues','leaves','calls','feedback','payReqs','phoneCounts','heldBills','partyNotes',
+  'payruns','advances','vouchers','transfers','notif','approvals','messages','trail','audit','issues','leaves','calls','feedback','payReqs','phoneCounts','phoneDamages','heldBills','partyNotes',
   'petty','plans','hires','hireItems','deliveries','dayends','cashups','trades','tradePays','tenders','circle','supStockLog','employees'];
 function clearShopData(){
   try{ window._allowWipeOnce=Date.now() }catch(e){}
@@ -13518,7 +13619,7 @@ function actionItems(){
       acts:[actBtn('jobMove','Given back / update',`data-no="${esA(j.no)}"`,'tape'),actOpen('jobs','Repair jobs')]}); }
   for(const d of (S.damages||[]).filter(x=>x.status==='held')){ const p=P(d.pid)||{name:'Item',unit:''}, s=SU(d.sid)||{name:'the supplier'};
     push({cat:'work',view:'damages',pri:5,key:d.no,who:s.name,when:d.date,amount:+d.value||null,title:`Send ${p.name} back to ${s.name}`,sub:`${d.no} · ${fq(d.qty)} ${p.unit||''} in the damage bin${d.reason?' · '+d.reason:''}`,tag:'Damaged',
-      acts:[actBtn('dmgMove','Sent / credited',`data-no="${esA(d.no)}"`,'tape'),actOpen('damages','Damage returns')]}); }
+      acts:[actBtn('dmgMove','Settle it',`data-no="${esA(d.no)}"`,'tape'),actOpen('damages','Damage returns')]}); }
   for(const q of (S.docs||[]).filter(x=>x.kind==='QUOTE'&&x.status==='open')){ const left=(+q.valid||0)-evAgo(q.date); if(left>1) continue; const c=C(q.customerId)||{name:'Customer'};
     push({cat:'work',view:'docs',pri:3,key:q.no,who:c.name,when:q.date,amount:q.total,title:`Quote ${q.no} for ${c.name} ${left<0?'has run out':left===0?'ends today':'ends tomorrow'}`,sub:`${(q.lines||[]).length} line${(q.lines||[]).length===1?'':'s'}${q.note?' · '+q.note:''}`,tag:left<0?'Ran out':'Ending',
       acts:[actBtn('docBill','Turn it into a bill',`data-no="${esA(q.no)}"`,'tape'),actBtn('docDrop','Close it',`data-no="${esA(q.no)}"`),actOpen('docs','Quotes')]}); }
@@ -15311,7 +15412,7 @@ function notify(kind,text,view,opts){
   document.querySelectorAll('.bell').forEach(b=>{ b.classList.remove('ring'); void b.offsetWidth; b.classList.add('ring') });
 }
 const NKIND={order:'📦',money:'₨',cheque:'🧾',stock:'📉',people:'👤',warn:'⚠',approval:'✅'};
-const notifMine=(n)=>!(n.forDesk&&!(typeof acIsDesk==='function'&&acIsDesk()))&&!(n.forUser&&n.forUser!==(S.user||{}).name)&&!(n.forApprovers&&typeof canApprove==='function'&&!canApprove());
+const notifMine=(n)=>!(n.forDeskOrBoss&&!((typeof acIsDesk==='function'&&acIsDesk())||(typeof canApprove==='function'&&canApprove())))&&!(n.forDesk&&!(typeof acIsDesk==='function'&&acIsDesk()))&&!(n.forUser&&n.forUser!==(S.user||{}).name)&&!(n.forApprovers&&typeof canApprove==='function'&&!canApprove());
 /* The answer to something sent for approval, put in front of the person who asked (3 Nov 2026): when their
    till hears of it — straight away on the same till, or when the books come in from another — a card says
    Approved or Turned down, with the note, until they close it. Each answer is shown once per person. */
@@ -31250,6 +31351,7 @@ function supplierPanel(s){
 
    ${inactiveBand('S',s)}
    ${supPayTrack(s)}
+   ${supDmgCard(s)}
    ${(()=>{ const chqSum=pend.reduce((a,c)=>a+c.amount,0), dv=damageValue(s.id), dn=damageOpen(s.id);
      const openSum=open.reduce((a,p)=>a+(p.total-p.paid),0);
      return ptTiles([
@@ -32081,12 +32183,12 @@ function labelHtml(p,type,o={}){
 }
 function labelTotal(){ return LAB.queue.reduce((a,x)=>a+x.copies,0) }
 /* ---- taking a damaged piece in, sending it on, and the label that goes on the goods ---- */
-function damageModal(){
-  const m=modal(`<h2>Something arrived damaged</h2>
-   <div class="muted" style="margin-bottom:10px">It comes off the floor and off the supplier's outstanding straight away.</div>
+function damageModal(o){ o=o||{};
+  const m=modal(`<h2>Damage return — goods to go back to the supplier</h2>
+   <div class="muted" style="margin-bottom:10px">It comes off the floor and off the supplier's outstanding straight away. ${dmgLabelN()} labels print to stick on the goods, and the supplier, the owner and accounts are told.</div>
    <div class="grid2">
     <div class="f"><label>Item</label><input id="dmItem" placeholder="type a name or code…" autocomplete="off"><div id="dmHits" class="hits"></div></div>
-    <div class="f"><label>Back to</label><select id="dmSup">${S.suppliers.filter(s=>s.active!==false).map(s=>`<option value="${s.id}">${s.name}</option>`).join('')}</select></div></div>
+    <div class="f"><label>Back to</label><select id="dmSup">${S.suppliers.filter(s=>s.active!==false).map(s=>`<option value="${s.id}" ${s.id===o.sid?'selected':''}>${s.name}</option>`).join('')}</select></div></div>
    <div class="grid3">
     <div class="f"><label>How many</label><input id="dmQty" type="number" step="any" value="1"></div>
     <div class="f"><label>What is wrong</label><select id="dmWhy">
@@ -32097,19 +32199,24 @@ function damageModal(){
    <div class="muted" id="dmMsg" style="margin-top:6px"></div>
    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
     <button class="btn ghost" data-act="closeModal">Cancel</button>
-    <button class="btn tape" id="dmOk">Put it in the bin</button></div>`);
+    <button class="btn tape" id="dmOk">Add the return · print ${dmgLabelN()} labels</button></div>`);
   let pid=null;
   const it=m.querySelector('#dmItem'), hits=m.querySelector('#dmHits');
   const worth=()=>{ const p=pid?P(pid):null; const q=+m.querySelector('#dmQty').value||0;
     m.querySelector('#dmVal').textContent=p?fmt(q*p.cost):'—' };
   it.oninput=()=>{ const q=it.value.trim().toLowerCase(); pid=null; worth();
     if(q.length<2){ hits.innerHTML=''; return }
-    const found=S.products.filter(p=>p.active!==false&&((p.name||'').toLowerCase().includes(q)||String(p.code||'').toLowerCase().includes(q)||String(p.num||'')===q)).slice(0,6);
-    hits.innerHTML=found.map(p=>`<button type="button" data-pid="${p.id}">${p.name} <span class="muted">${p.code} · ${fq(p.stock)} ${p.unit} · cost ${fmt(p.cost)}</span></button>`).join('');
+    const exact=(p)=>String(p.num||'')===q||String(p.barcode||'')===q||String(p.barcode2||'')===q||String(p.short||'').toLowerCase()===q||String(p.code||'').toLowerCase()===q;
+    const pool=S.products.filter(p=>p.active!==false&&(exact(p)||(p.name||'').toLowerCase().includes(q)||String(p.code||'').toLowerCase().includes(q)));
+    const found=pool.filter(exact).concat(pool.filter(p=>!exact(p))).slice(0,6);
+    hits.innerHTML=found.map(p=>`<button type="button" data-pid="${p.id}">${p.name} <span class="muted">${p.code} · ${fq(p.stock)} ${p.unit}${can('cost')?' · cost '+fmt(p.cost):''}</span></button>`).join('');
     hits.querySelectorAll('[data-pid]').forEach(x=>x.onclick=()=>{ pid=+x.dataset.pid; const p=P(pid);
       it.value=p.name; hits.innerHTML='';
-      const sup=lastSupplier(pid); if(sup) m.querySelector('#dmSup').value=sup.id;
-      worth() }) };
+      const sup=lastSupplier(pid); if(sup&&!o.sid) m.querySelector('#dmSup').value=sup.id;
+      worth(); const qy=m.querySelector('#dmQty'); qy.focus(); qy.select() }) };
+  /* scan the item (or type a code) and press Enter: it is picked, and the cursor is on how many */
+  it.onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); const b=hits.querySelector('[data-pid]'); if(b) b.click() } };
+  m.querySelector('#dmQty').onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); m.querySelector('#dmOk').click() } };
   m.querySelector('#dmQty').oninput=worth;
   m.querySelector('#dmOk').onclick=()=>{
     try{
@@ -32117,25 +32224,36 @@ function damageModal(){
         reason:m.querySelector('#dmWhy').value,note:m.querySelector('#dmNote').value});
       m.remove(); persist(true); render();
       toast(`${d.no} in the bin · ${fmt(d.value)} off ${SU(d.sid).name}`,'ok');
-      damageLabel(d.no);
+      dmgAfter(d);
     }catch(e){ m.querySelector('#dmMsg').textContent=e.message }
   };
   it.focus();
 }
 function damageMoveModal(no){
   const d=S.damages.find(x=>x.no===no); if(!d) return;
-  const opts=[['sent','Sent back to them'],['credited','They credited us'],['replaced','They replaced it'],['refused','They would not take it'],['held','Back in the bin']];
+  const opts=[['sent','Sent to the company — waiting for their answer'],['replaced','The company replaced it — the new piece is on the shelf'],['credited','The company reduced it in a bill (credit)'],['refused','They would not take it — our loss'],['held','Still here in the bin']];
+  const bills=S.purchases.filter(b=>b.supplierId===d.sid&&!b.opening&&!b.cancelled).slice(-40).reverse();
   const m=modal(`<h2>${d.no} — ${(P(d.pid)||{}).name||''}</h2>
    <div class="muted" style="margin-bottom:10px">${fq(d.qty)} ${(P(d.pid)||{}).unit||''} · ${fmt(d.value)} · ${SU(d.sid)?SU(d.sid).name:''}</div>
    ${(d.events||[]).length?`<div class="muted" style="max-height:130px;overflow:auto;margin-bottom:8px;font-size:12.5px">${d.events.map(e=>`<div>${new Date(e.at).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})} · ${escM(e.what)}${e.note?' — '+escM(e.note):''} <span>(${escM(e.by||'')})</span></div>`).join('')}</div>`:''}
-   <div class="f"><label>Where is it now</label><select id="dvTo">${opts.map(([k,l])=>`<option value="${k}" ${d.status===k?'selected':''}>${l}</option>`).join('')}</select></div>
-   <div class="f"><label>Note</label><input id="dvNote" placeholder="credit note number, who took it…"></div>
-   <div class="muted" style="margin-top:6px">Turning it down puts the money back on us as a loss. Replaced puts the piece back on the floor.</div>
+   <div class="f"><label>What happened to it</label><select id="dvTo">${opts.map(([k,l])=>`<option value="${k}" ${d.status===k?'selected':''}>${l}</option>`).join('')}</select></div>
+   <div id="dvCr" style="display:none"><div class="grid3">
+     <div class="f"><label>Which bill it was taken off</label><select id="dvBill"><option value="">— not one bill in particular —</option>${bills.map(b=>`<option value="${esA(b.no)}" ${d.credit&&d.credit.bill===b.no?'selected':''}>${escM(b.no)} · ${escM(b.date||'')}${b.supInv?' · '+escM(b.supInv):''} · ${fmt(b.total)}</option>`).join('')}</select></div>
+     <div class="f"><label>Credit note number</label><input id="dvRef" value="${d.credit?esA(d.credit.ref||''):''}" placeholder="if they gave one"></div>
+     <div class="f"><label>Amount taken off</label><input id="dvAmt" type="number" step="any" min="0" value="${d.credit?d.credit.amount:(+d.value||0)}"></div></div>
+     <div class="muted" id="dvGap"></div></div>
+   <div class="f"><label>Note</label><input id="dvNote" placeholder="who took it, what they said…"></div>
+   <div class="muted" id="dvSay" style="margin-top:6px"></div>
    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
     <button class="btn ghost" data-act="closeModal">Cancel</button>
     <button class="btn tape" id="dvOk">Save</button></div>`);
+  const to=m.querySelector('#dvTo'), say={sent:'It has left the shop. It stays open until they replace it or take it off a bill.',replaced:'The piece goes back on the shelf, and its worth goes back on what we owe them.',
+    credited:'Its worth is already off what we owe them. This writes down which bill it was taken off; if they gave less than it was worth, the rest becomes our loss.',refused:'The money goes back on what we owe them, and the goods are written off as a loss.',held:'It is still in the shop, waiting to go.'};
+  const show=()=>{ m.querySelector('#dvCr').style.display=to.value==='credited'?'':'none'; m.querySelector('#dvSay').textContent=say[to.value]||'';
+    const g=+(d.value-(+m.querySelector('#dvAmt').value||0)).toFixed(2); m.querySelector('#dvGap').innerHTML=to.value==='credited'&&g>0.005?`<span class="rust">${fmt(g)} less than it was worth — that part becomes our loss.</span>`:'' };
+  to.onchange=show; m.querySelector('#dvAmt').oninput=show; show();
   m.querySelector('#dvOk').onclick=()=>{
-    try{ damageSet(no,m.querySelector('#dvTo').value,m.querySelector('#dvNote').value);
+    try{ damageSet(no,to.value,m.querySelector('#dvNote').value,to.value==='credited'?{bill:m.querySelector('#dvBill').value,ref:m.querySelector('#dvRef').value,amount:m.querySelector('#dvAmt').value}:null);
       if(d.toHand&&!d.readyTold){ const c=C(d.cid); d.readyTold=true; if(c&&reach(c)) sms(reach(c),tpl('dmgReady',{customer:c.name,item:(P(d.pid)||{}).name||'item',no:d.no}),'customer') }
       m.remove(); persist(true); render(); toast(d.no+' updated','ok');
     }catch(e){ toast(e.message,'bad') }
@@ -32145,9 +32263,7 @@ function damageMoveModal(no){
 function damageLabel(no){
   const d=S.damages.find(x=>x.no===no); if(!d) return;
   const p=P(d.pid)||{}, s=SU(d.sid)||{};
-  const base=String(d.serial||d.no), pieces=Math.max(1,Math.min(200,Math.ceil(+d.qty||1)));
-  const short='D'+(+String(d.no).replace(/\D/g,'')||0);   // the barcode carries the short form, so its bars stay wide on 33 mm
-  const tag=(i,n)=>({head:'DAMAGED · RETURN',code:short+'-'+i,l1:base+'-'+i,l2:String(p.name||'').toUpperCase(),l3:`${d.no} · ${i} of ${n} · To: ${s.name||''}`});
+  const pieces=dmgLabelN(), tag=dmgTagOf(d);   // three for each return (3 Dec 2026), whatever the quantity
   rollTagModal(tag,'Damage tags · '+d.no,`<div class="dlbl">
       <div class="dl-top"><b>DAMAGED — RETURN</b><span>${CFG.shop.name}</span></div>
       <div class="dl-bc">${barcode128(d.serial,44)}<div class="dl-code">${d.serial}</div></div>
@@ -32199,9 +32315,9 @@ function damageScanModal(){
    Everything that has to go back to a supplier: pieces that arrived broken, and faulty pieces customers
    brought back under warranty. Open returns by supplier (and whose payments are held), each return with
    how long it has waited, what the supplier said, and the customer it belongs to. */
-let dmgTab='held', dmgScan='', dmgSrc='all';
+let dmgTab='held', dmgScan='', dmgSrc='all', dmgSid=0;
 function damages(){
-  const every=S.damages.filter(d=>d.sid);                 // older write-offs had no supplier
+  const every=S.damages.filter(d=>d.sid&&(!dmgSid||d.sid===dmgSid));                 // older write-offs had no supplier
   const all=every.filter(d=>dmgSrc==='all'||(dmgSrc==='warranty'?d.src==='warranty':d.src!=='warranty'));
   const by=(k)=>all.filter(d=>d.status===k);
   const open=all.filter(d=>['held','sent'].includes(d.status)), toHand=all.filter(d=>d.toHand);
@@ -32215,7 +32331,7 @@ function damages(){
   return `<h1 style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap">Damage &amp; warranty returns
     <span style="display:flex;gap:6px;flex-wrap:wrap">
       <button class="btn ghost" data-act="dmgScan">Scan a label</button>
-      <button class="btn ghost" data-act="dmgNew">+ Arrived damaged</button>
+      <button class="btn ${featOn('warranty')?'ghost':'tape'}" data-act="dmgNew" data-sid="${dmgSid||''}">+ Damage return</button>
       ${featOn('warranty')?'<button class="btn tape" data-act="dmgWarranty">+ Warranty return</button>':''}</span></h1>
   <div class="row" style="gap:12px;flex-wrap:wrap;margin-bottom:12px">
     ${stat('Open',fmt(worth(open)),open.length+' return'+(open.length===1?'':'s')+' with '+sups.length+' supplier'+(sups.length===1?'':'s'),'y')}
@@ -32223,6 +32339,8 @@ function damages(){
     ${stat('Customers waiting',custWait.length,toHand.length?toHand.length+' replacement'+(toHand.length===1?'':'s')+' here to hand over':'for a supplier\'s replacement','b')}
     ${stat('Our loss',fmt(worth(by('refused'))),'they would not take it','r')}
   </div>
+  ${dmgSid?`<div class="card" style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:10px"><span>Only the returns of <b>${escM((SU(dmgSid)||{}).name||'this supplier')}</b></span><button class="btn ghost sm" data-act="dmgSidClear">Show every supplier</button></div>`:''}
+  ${dmgPhoneCard()}
   <div class="chips">${[['all','All'],['warranty','From customers (warranty)'],['stock','Arrived damaged']].map(([k,l])=>`<button class="${dmgSrc===k?'on':''}" data-dmgsrc="${k}">${l}</button>`).join('')}</div>
   ${sups.length?`<div class="card" style="margin-top:10px"><b style="font-size:15px">Open, by supplier</b>${dmgCfg().holdPay!==false?' <span class="muted">· payments to these suppliers are on hold until their returns are settled</span>':''}
    <div style="overflow-x:auto;margin-top:8px"><table><tr><th>Supplier</th><th class="n">Open</th><th class="n">Worth</th><th class="n">Oldest</th><th>Last told</th><th></th></tr>
@@ -32243,15 +32361,15 @@ function damages(){
       <td>${c?`<b>${escM(c.name)}</b><div class="muted">${escM(c.phone||'')}${d.bill?' · '+escM(d.bill):''}</div>`:d.src==='warranty'?'<span class="muted">walk-in</span>':'<span class="muted">—</span>'}
         ${d.custWait&&open1?'<span class="tag warn">waiting for it</span>':d.toHand?'<span class="tag bad">here — hand over</span>':d.handedAt?`<span class="tag ok">handed ${escM(d.handedAt)}</span>`:d.src==='warranty'?'<span class="tag ok">replaced at the counter</span>':''}</td>
       <td class="n">${open1?dmgDays(d):'—'}</td>
-      <td><span class="tag ${DMG_STATUS[d.status][1]}">${DMG_STATUS[d.status][0]}</span></td>
+      <td><span class="tag ${DMG_STATUS[d.status][1]}">${DMG_STATUS[d.status][0]}</span>${dmgEndWord(d)}</td>
       <td class="n" style="white-space:nowrap">
-        <button class="btn ghost sm" data-act="dmgLabel" data-no="${d.no}">Label</button>
+        <button class="btn ghost sm" data-act="dmgLabel" data-no="${d.no}">Labels</button>
         ${d.src==='warranty'?`<button class="btn ghost sm" data-act="dmgSlip" data-no="${d.no}">Slip</button>`:''}
         ${open1?`<button class="btn ghost sm" data-act="dmgTell" data-no="${d.no}" ${s.phone?'':'disabled'}>Text</button>`:''}
         ${d.custWait&&open1?`<button class="btn ghost sm" data-act="dmgGive" data-no="${d.no}">Give from shelf</button>`:''}
         ${d.toHand?`<button class="btn tape sm" data-act="dmgHand" data-no="${d.no}">Hand over</button>`:''}
-        <button class="btn ghost sm" data-act="dmgMove" data-no="${d.no}">Move on</button></td></tr>`}).join('')}</table></div>`
-   :'<div class="muted">Nothing here. A faulty piece a customer brings back goes in with <b>+ Warranty return</b>; anything that arrives broken with <b>+ Arrived damaged</b>.</div>'}
+        <button class="btn ${open1?'tape':'ghost'} sm" data-act="dmgMove" data-no="${d.no}">${open1?'Settle':'Change'}</button></td></tr>`}).join('')}</table></div>`
+   :'<div class="muted">Nothing here. A faulty piece a customer brings back goes in with <b>+ Warranty return</b>; anything that arrives broken with <b>+ Damage return</b> — or from a phone, on the stock page.</div>'}
   </div>`;
 }
 
@@ -34319,7 +34437,7 @@ function duCatChips(owingAll) {
    · Payments received · Cheques to bank · Cheques to pass (our own, with what each account holds).
    Nothing here is a new record of money: the buttons are the ones on the pages those things live on.
    ===================================================================================================== */
-let acTab='bills', acShow='wait', acQ='';
+let acTab='bills', acShow='wait', acQ='', acDmgShow='open';
 /* 3 Dec 2026, the owner asked: the day's sales, the profit, the total customers owe, what the banks hold — these
    are for the admins. Anyone else (the accounts desk too) asks, an admin says yes, and they are open to that
    person for half an hour; after that it is asked again. The single rows they work on stay as they are. */
@@ -34391,18 +34509,19 @@ function acDayBar(k){
 /* what is waiting on the accountant: the number on the menu row, the lines in the Action Centre, the bell */
 function acNeeds(){
   const t=D(today), bills=acWaiting(), rcp=acRcptWait(), req=typeof payReqs==='function'?payReqs().filter(r=>r.status==='sent'):[], dep=acChqIn().filter(c=>String(c.date)<=t), pass=acChqOut().filter(c=>String(c.date)<=t);
-  return {bills,rcp,req,dep,pass,n:bills.length+rcp.length+req.length+dep.length+pass.length};
+  const dmg=(S.damages||[]).filter(d=>d.sid&&d.status==='held').concat(typeof phoneDmgWaiting==='function'?phoneDmgWaiting().filter(e=>e.status!=='pending'):[]);   // still in the shop: to send back, or to put right
+  return {bills,rcp,req,dep,pass,dmg,n:bills.length+rcp.length+req.length+dep.length+pass.length+dmg.length};
 }
 const acIsDesk=()=>!!(S.user&&S.user.name&&allowed('acctdesk')&&!payBoss());   // the people the desk is for; an admin has the whole shop to look at
 function acNudge(){
   if(!acIsDesk()) return;
-  const n=acNeeds(), key='acNudge:'+S.user.name, sig=[D(today),n.bills.length,n.req.length,n.dep.length,n.pass.length,n.rcp.length].join('|');
+  const n=acNeeds(), key='acNudge:'+S.user.name, sig=[D(today),n.bills.length,n.req.length,n.dep.length,n.pass.length,n.rcp.length,n.dmg.length].join('|');
   let was=''; try{ was=localStorage.getItem(key)||'' }catch(e){}
   if(was===sig) return; try{ localStorage.setItem(key,sig) }catch(e){}
-  const w=was.split('|'), sameDay=w[0]===D(today), more=!sameDay||[n.bills.length,n.req.length,n.dep.length,n.pass.length,n.rcp.length].some((v,i)=>v>(+w[i+1]||0));
+  const w=was.split('|'), sameDay=w[0]===D(today), more=!sameDay||[n.bills.length,n.req.length,n.dep.length,n.pass.length,n.rcp.length,n.dmg.length].some((v,i)=>v>(+w[i+1]||0));
   if(!n.n||!more) return;
   const parts=[n.bills.length&&`${n.bills.length} credit bill${n.bills.length===1?'':'s'} to attach`,n.rcp.length&&`${n.rcp.length} payment receipt${n.rcp.length===1?'':'s'} to attach`,n.req.length&&`${n.req.length} supplier payment request${n.req.length===1?'':'s'}`,
-    n.dep.length&&`${n.dep.length} cheque${n.dep.length===1?'':'s'} to deposit`,n.pass.length&&`${n.pass.length} cheque${n.pass.length===1?'':'s'} to pass`].filter(Boolean);
+    n.dep.length&&`${n.dep.length} cheque${n.dep.length===1?'':'s'} to deposit`,n.pass.length&&`${n.pass.length} cheque${n.pass.length===1?'':'s'} to pass`,n.dmg.length&&`${n.dmg.length} damage return${n.dmg.length===1?'':'s'} to send back`].filter(Boolean);
   notify('money','Accounts desk: '+parts.join(' · '),'acctdesk',{forUser:S.user.name});
 }
 setTimeout(()=>{ try{ if(window.S&&S.user) acNudge() }catch(e){} },9000);
@@ -34477,6 +34596,24 @@ function acctDesk(){
           :inRange?`<button class="btn tape sm" data-act="acRcpt" data-no="${noteEsc(p.no)}" title="The printed receipt is pinned to the manual receipt">📎 Mark attached</button>`:'<span class="muted">before the counting starts</span>'}</td></tr>` }).join('')}</table></div>`
       :`<div class="ac-empty">${acPaidShow==='wait'?(q?'Nothing matches.':'✓ Every payment receipt is attached to its manual receipt.'):'Nothing here.'}</div>`}`;
   }
+  if(tab==='dmg'){
+    const every=(S.damages||[]).filter(d=>d.sid), open=every.filter(d=>['held','sent'].includes(d.status)), done=every.filter(d=>!['held','sent'].includes(d.status));
+    const list=(acDmgShow==='open'?open:acDmgShow==='done'?done:every).filter(d=>has(d.no,d.serial,(P(d.pid)||{}).name,(SU(d.sid)||{}).name,d.reason,d.fault)).slice().reverse();
+    body=`<h2 class="ac-h">Damage returns <span class="muted">— goods going back to the supplier: replaced by the company, or reduced in a bill</span></h2>
+     <div class="ac-bar"><div class="tabs" style="margin:0">${[['open',`Open (${open.length})`],['done',`Settled (${done.length})`],['all','All']].map(t=>`<button class="${acDmgShow===t[0]?'on':''}" data-act="acDmgShow" data-t="${t[0]}">${t[1]}</button>`).join('')}</div>
+      <input id="acQ" placeholder="Find a return, an item, a supplier…" value="${noteEsc(acQ)}" oninput="acQ=this.value;render()" style="max-width:260px">
+      <span style="margin-left:auto;display:flex;gap:8px;align-items:center"><a href="#" class="muted" data-view="damages">the full page →</a><button class="btn tape sm" data-act="dmgNew">+ Damage return</button></span></div>
+     ${dmgPhoneCard()}
+     ${list.length?`<div style="overflow-x:auto"><table class="tbl ac-tbl"><tr><th>Return</th><th>Item</th><th>Supplier</th><th class="n">Qty</th><th class="n">Worth</th><th>Where it is</th><th></th></tr>
+      ${list.slice(0,300).map(d=>{ const p=P(d.pid)||{}, sp=SU(d.sid)||{}, o=['held','sent'].includes(d.status), dd=dmgDays(d);
+        return `<tr class="${d.status==='held'?'ac-wait':''}"><td><b>${noteEsc(d.no)}</b><div class="muted">${noteEsc(d.date)} · ${noteEsc(d.by||'')}</div></td>
+         <td>${noteEsc(p.name||'—')}<div class="muted">${noteEsc(d.fault||d.reason||'')}${d.note?' · '+noteEsc(d.note):''}</div></td>
+         <td>${noteEsc(sp.name||'—')}${(d.told||[]).length?`<div class="muted">told ${noteEsc(d.told.slice(-1)[0].at)}</div>`:o?'<div class="muted">not told yet</div>':''}</td>
+         <td class="n">${fq(d.qty)} ${noteEsc(p.unit||'')}</td><td class="n">${fmt(d.value)}</td>
+         <td><span class="tag ${DMG_STATUS[d.status][1]}">${DMG_STATUS[d.status][0]}</span>${dmgEndWord(d)}${o&&dd>0?`<div><span class="tag ${dd>14?'bad':'warn'}">${dd} day${dd===1?'':'s'}</span></div>`:''}</td>
+         <td style="white-space:nowrap;text-align:right">${o?`<button class="btn tape sm" data-act="dmgMove" data-no="${noteEsc(d.no)}">Settle</button> <button class="btn ghost sm" data-act="dmgTell" data-no="${noteEsc(d.no)}" ${sp.phone?'':'disabled'}>Text supplier</button>`:`<button class="btn ghost sm" data-act="dmgMove" data-no="${noteEsc(d.no)}">Change</button>`} <button class="btn ghost sm" data-act="dmgLabel" data-no="${noteEsc(d.no)}">Labels</button></td></tr>` }).join('')}</table></div>`
+      :`<div class="ac-empty">${acDmgShow==='open'?'✓ No damage return is open.':'Nothing here.'}</div>`}`;
+  }
   if(tab==='chqin'){
     const list=chIn.filter(c=>acDayHit('chqin',c.date)&&has(c.no,c.party,c.bank,c.amount));
     body=`<h2 class="ac-h">Cheques to deposit <span class="muted">— customers' cheques in hand, by the date on the cheque</span></h2>
@@ -34512,6 +34649,7 @@ function acctDesk(){
     ${tile('chqin','Cheques to deposit',inDue.length,`up to today · ${chIn.length} in hand`,inDue.length>0)}
     ${tile('owing','Customer outstanding',figMoney(sum(owing,x=>x.owed)),`${owing.length} customer${owing.length===1?'':'s'}`)}
     ${tile('paid','Payment receipts to attach',acRcptWait().length,`${paidToday.length} payment${paidToday.length===1?'':'s'} today · ${figMoney(sum(paidToday,p=>p.amount))}`,acRcptWait().length>0)}
+    ${(()=>{ const o=(S.damages||[]).filter(d=>d.sid&&['held','sent'].includes(d.status)), h=o.filter(d=>d.status==='held').length; return tile('dmg','Damage returns',o.length,o.length?`${h} still in the shop · ${o.length-h} with the company`:'none open',h>0||(typeof phoneDmgWaiting==='function'&&phoneDmgWaiting().length>0)) })()}
    </div>
    <div class="card">${body}</div>`;
 }
@@ -38211,8 +38349,11 @@ document.addEventListener('click',e=>{
     custPageLink:()=>custPageLink(),
     csTick:()=>{ const i=+a.dataset.i, l=S.pos.lines[i]; if(!l) return;
       l.checked=!(l.checked===true); render(); },
-    dmgNew:()=>damageModal(), dmgMove:()=>damageMoveModal(a.dataset.no),
-    supDamage:()=>{ dmgTab='all'; go('damages') },
+    dmgNew:()=>damageModal({sid:+a.dataset.sid||0}), dmgMove:()=>damageMoveModal(a.dataset.no),
+    supDamage:()=>{ dmgTab='all'; dmgSid=+a.dataset.id||0; go('damages') }, dmgSidClear:()=>{ dmgSid=0; render() },
+    dmgPhoneIn:()=>{ const e=phoneDmgs().find(x=>x.id===a.dataset.id); if(!e) return; const sel=a.closest('tr').querySelector('[data-pdsup]'); if(sel&&+sel.value) e.sid=+sel.value; if(!dmgPhoneBook(e)) toast(e.why||'It could not be added','warn') },
+    dmgPhoneDrop:()=>{ const e=phoneDmgs().find(x=>x.id===a.dataset.id); if(!e||!confirm(`Drop the return of ${e.name} sent by ${e.by}? Nothing is booked.`)) return; Object.assign(e,{status:'dropped',why:'dropped by '+S.user.name}); persist(true); render() },
+    acDmgShow:()=>{ acDmgShow=a.dataset.t; render() },
     supStock:()=>{ const s=SU(+a.dataset.id); if(s){ supStockAsk(s); persist(true); render() } },
     supStockLog:()=>go('supstock'),
     quickPur:()=>quickPurModal(+a.dataset.id||undefined),

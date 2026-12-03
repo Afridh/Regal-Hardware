@@ -30,7 +30,9 @@ header b{display:block;font-size:18px}header span{opacity:.85;font-size:13px}
 .item b{font-size:18px;display:block}.muted{color:var(--steel);font-size:13px}
 .book{display:flex;justify-content:space-between;align-items:center;background:var(--bg);border-radius:12px;padding:10px 12px;margin:10px 0}
 .book b{font-size:22px}
-.modes{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:10px 0}
+.modes{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;margin:10px 0}
+.modes button[data-mode=damage].on{background:var(--red);border-color:var(--red)}
+.dfield{width:100%;min-height:50px;border:1px solid var(--line);border-radius:12px;padding:8px 12px;font-size:16px;background:#fff;margin:6px 0}
 .modes button{min-height:46px;border-radius:12px;border:1px solid var(--line);background:#fff;font:700 15px system-ui,sans-serif;color:var(--ink)}
 .modes button.on{background:var(--blue);border-color:var(--blue);color:#fff}
 .qty{display:grid;grid-template-columns:64px 1fr 64px;gap:8px;align-items:center;margin:10px 0}
@@ -42,7 +44,7 @@ header b{display:block;font-size:18px}header span{opacity:.85;font-size:13px}
 .diff{font-weight:700;margin:6px 0}.diff.up{color:var(--ok)}.diff.down{color:var(--red)}
 .log .row{display:flex;justify-content:space-between;gap:8px;padding:9px 0;border-bottom:1px solid var(--line)}.log .row:last-child{border-bottom:0}
 .tag{font-size:12px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--line);white-space:nowrap}
-.tag.pending{background:var(--warnbg);color:var(--warn)}.tag.posted{background:var(--okbg);color:var(--ok)}.tag.rejected{background:#fbe4de;color:var(--red)}.tag.queued{background:#dde7f2;color:var(--blue)}
+.tag.damage{background:#fbe4de;color:var(--red);margin-right:4px}.tag.pending{background:var(--warnbg);color:var(--warn)}.tag.posted{background:var(--okbg);color:var(--ok)}.tag.rejected{background:#fbe4de;color:var(--red)}.tag.queued{background:#dde7f2;color:var(--blue)}
 .msg{padding:30px 10px;text-align:center;color:var(--steel)}
 .cam{position:fixed;inset:0;background:#000;z-index:20;display:flex;flex-direction:column}
 .cam video{flex:1;width:100%;object-fit:cover}
@@ -60,7 +62,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const fq = n => { const v = +n || 0; return v % 1 ? v.toFixed(3).replace(/0+$/, '') : String(v) };
 const store = { get: (key, d) => { try { const v = localStorage.getItem('stk_' + key); return v == null ? d : JSON.parse(v) } catch (e) { return d } }, set: (key, v) => { try { localStorage.setItem('stk_' + key, JSON.stringify(v)) } catch (e) {} } };
-let data = null, q = '', pick = null, mode = 'count', qty = '', reason = '', busy = false;
+let data = null, q = '', pick = null, mode = 'count', qty = '', reason = '', busy = false, dsid = 0, dnote = '';
 let queue = store.get('queue_' + k.slice(0, 6), []);   // entries that could not go yet
 
 function toast(m) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), 2600) }
@@ -87,7 +89,7 @@ function hits() {
   const t = q.trim().toLowerCase(); if (t.length < 2) return [];
   return data.products.filter(p => p.name.toLowerCase().includes(t) || p.code.toLowerCase().includes(t) || p.short.toLowerCase().startsWith(t) || String(p.num) === t || p.barcode === t).slice(0, 12);
 }
-function choose(p) { pick = p; mode = 'count'; qty = ''; reason = ''; q = ''; draw(); const i = $('#qn'); if (i) i.focus() }
+function choose(p) { pick = p; mode = 'count'; qty = ''; reason = ''; q = ''; dsid = p.sup || 0; dnote = ''; draw(); const i = $('#qn'); if (i) i.focus() }
 
 function draw() {
   const qn = queue.length; $('#hQ').hidden = !qn; $('#hQ').textContent = qn + ' waiting to send';
@@ -108,10 +110,12 @@ function draw() {
   $('#app').innerHTML = `<div class="card item">
      <b>${esc(p.name)}</b><div class="muted">${esc(p.num || p.code)}${p.cat ? ' · ' + esc(p.cat) : ''}</div>
      <div class="book"><span class="muted">On the books</span><span><b>${fq(p.stock)}</b> ${esc(p.unit)}</span></div>
-     <div class="modes">${[['count', 'Count'], ['add', '+ Add'], ['remove', '− Remove']].map(([m, l]) => `<button data-mode="${m}" class="${mode === m ? 'on' : ''}">${l}</button>`).join('')}</div>
-     <div class="muted">${mode === 'count' ? 'How many are really there?' : mode === 'add' ? 'How many came in?' : 'How many went?'}</div>
+     <div class="modes">${[['count', 'Count'], ['add', '+ Add'], ['remove', '− Remove'], ['damage', '⚠ Damaged — return']].map(([m, l]) => `<button data-mode="${m}" class="${mode === m ? 'on' : ''}">${l}</button>`).join('')}</div>
+     <div class="muted">${mode === 'count' ? 'How many are really there?' : mode === 'add' ? 'How many came in?' : mode === 'damage' ? 'How many are damaged, to go back to the supplier?' : 'How many went?'}</div>
      <div class="qty"><button id="minus">−</button><input id="qn" type="number" inputmode="decimal" step="any" min="0" value="${esc(qty)}" placeholder="0"><button id="plus">+</button></div>
      ${rs.length ? `<div class="reasons">${rs.map(r => `<button data-r="${esc(r)}" class="${reason === r ? 'on' : ''}">${esc(r)}</button>`).join('')}</div>` : ''}
+     ${mode === 'damage' ? `<div class="muted">Goes back to</div><select id="dsup" class="dfield"><option value="0">— which supplier? —</option>${(data.suppliers || []).map(s => `<option value="${s.id}" ${s.id === dsid ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
+       <input id="dnote" class="dfield" placeholder="Note — anything the supplier should be told" value="${esc(dnote)}" maxlength="120">` : ''}
      <div id="diff"></div>
      <button class="btn go" id="send" disabled>${busy ? 'Sending…' : 'Send'}</button>
      <div style="display:flex;gap:8px;margin-top:8px"><button class="btn" id="back" style="flex:1">Back</button><button class="btn scan" id="scan2" style="flex:1">📷 Next</button></div>
@@ -122,6 +126,7 @@ function draw() {
   $('#plus').onclick = () => { qty = String((+qty || 0) + 1); i.value = qty; live() };
   document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { mode = b.dataset.mode; reason = ''; draw() });
   document.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { reason = b.dataset.r; document.querySelectorAll('[data-r]').forEach(x => x.classList.toggle('on', x === b)); live() });
+  if ($('#dsup')) { $('#dsup').onchange = () => { dsid = +$('#dsup').value; live() }; $('#dnote').oninput = () => { dnote = $('#dnote').value } }
   $('#send').onclick = send; $('#back').onclick = () => { pick = null; draw() }; $('#scan2').onclick = () => { pick = null; scan() };
   live();
 }
@@ -130,6 +135,9 @@ function draw() {
 function live() {
   const p = pick; if (!p || !$('#diff')) return;
   const n = qty === '' ? null : +qty, rs = mode === 'count' ? [] : (data.reasons[mode] || []);
+  if (mode === 'damage') {   // a return to the supplier: the shop books it, prints its labels and tells the supplier
+    $('#diff').innerHTML = n > 0 ? `<div class="diff down">${fq(n)} ${esc(p.unit)} to go back${dsid ? '' : ' — choose the supplier'}. The labels print at the shop: stick them on the goods.</div>` : '';
+    $('#send').disabled = !(n > 0) || !reason || !dsid || busy; return }
   const after = n == null ? null : mode === 'count' ? n : mode === 'add' ? p.stock + n : p.stock - n, d = after == null ? null : +(after - p.stock).toFixed(3);
   $('#diff').innerHTML = d == null ? '' : d === 0 ? '<div class="diff">Agrees with the books</div>' : `<div class="diff ${d > 0 ? 'up' : 'down'}">${d > 0 ? '+' : ''}${fq(d)} ${esc(p.unit)} — the books become ${fq(after)}</div>`;
   $('#send').disabled = n == null || !(n >= 0) || (mode !== 'count' && !(n > 0)) || (rs.length && !reason) || busy;
@@ -137,18 +145,18 @@ function live() {
 function logCard() {
   const rows = queue.map(x => ({ ...x, status: 'queued' })).concat(data.mine || []);
   if (!rows.length) return '';
-  const word = { count: 'counted', add: 'added', remove: 'removed' }, tag = { pending: 'waiting for the shop', posted: 'done', rejected: 'turned down', queued: 'not sent yet' };
-  return `<div class="card log"><b>Today</b>${rows.slice(0, 30).map(x => `<div class="row"><div>${esc(x.name)}<div class="muted">${word[x.mode]} ${fq(x.qty)}${x.reason ? ' · ' + esc(x.reason) : ''} · ${esc(String(x.at || '').slice(11))}</div></div><span class="tag ${x.status}">${tag[x.status] || x.status}</span></div>`).join('')}</div>`;
+  const word = { count: 'counted', add: 'added', remove: 'removed', damage: 'damaged, to return' }, tag = { pending: 'waiting for the shop', posted: 'done', rejected: 'turned down', queued: 'not sent yet' };
+  return `<div class="card log"><b>Today</b>${rows.slice(0, 30).map(x => `<div class="row"><div>${x.mode === 'damage' ? '<span class="tag damage">return</span>' : ''}${esc(x.name)}<div class="muted">${word[x.mode]} ${fq(x.qty)}${x.ref ? ' · ' + esc(x.ref) : ''}${x.reason ? ' · ' + esc(x.reason) : ''} · ${esc(String(x.at || '').slice(11))}</div></div><span class="tag ${x.status}">${tag[x.status] || x.status}</span></div>`).join('')}</div>`;
 }
 async function post(e) {
-  const r = await fetch('/api/stockup/entry', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ k, ...e }) });
+  const r = await fetch(e.mode === 'damage' ? '/api/stockup/damage' : '/api/stockup/entry', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ k, ...e }) });
   const j = await r.json().catch(() => ({})); if (!r.ok) { const er = new Error(j.error || 'It did not go'); er.hard = r.status >= 400 && r.status < 500; throw er } return j;
 }
 async function send() {
   const p = pick; if (!p || busy) return;
-  const e = { cid: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), pid: p.id, name: p.name, mode, qty: +qty, reason, at: new Date().toLocaleString('en-CA', { hour12: false }).replace(',', '').slice(0, 16) };
+  const e = { cid: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), pid: p.id, name: p.name, mode, qty: +qty, reason, ...(mode === 'damage' ? { sid: dsid, note: dnote } : {}), at: new Date().toLocaleString('en-CA', { hour12: false }).replace(',', '').slice(0, 16) };
   busy = true; draw();
-  try { await post(e); buzz(true); toast('Sent — ' + p.name); p.stock = mode === 'count' ? +qty : mode === 'add' ? p.stock + +qty : p.stock - +qty; pick = null; busy = false; await load() }
+  try { await post(e); buzz(true); toast(mode === 'damage' ? 'Sent — the labels print at the shop' : 'Sent — ' + p.name); if (mode !== 'damage') p.stock = mode === 'count' ? +qty : mode === 'add' ? p.stock + +qty : p.stock - +qty; pick = null; busy = false; await load() }
   catch (x) { busy = false; if (x.hard) { buzz(false); toast(x.message); draw(); return }
     queue.push(e); store.set('queue_' + k.slice(0, 6), queue); buzz(true); toast('No signal — kept on the phone, it goes when it can'); pick = null; draw() }
 }

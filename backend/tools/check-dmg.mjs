@@ -39,6 +39,7 @@ const set = await pg.evaluate(() => {
   CFG.msg = { ...CFG.msg, apiUrl: 'http://127.0.0.1:4019/send', apiKey: 'test', sender: 'TEST', provider: 'test', testOnly: '', supTestOn: false, live: true };
   CFG.dmg = { holdPay: true, textSup: true };
   window.__slips = []; window.eval('printPaper = (html, f, no) => { window.__slips.push({ html, f, no }) }');
+  window.__labs = []; window.eval('rollTagsSend = function (mk, n) { window.__labs.push({ n: n, tag: mk(1, n) }); return Promise.resolve(true) }');   // 3 Dec 2026: the labels print by themselves, three for each return
   const s = S.suppliers[0]; s.phone = '0775550099'; s.enabled = true; s.active = true;
   S.damages = S.damages.filter(d => d.sid !== s.id || !['held', 'sent'].includes(d.status));
   const p = S.products.find(x => x.active !== false && x.cost > 0 && x.stock >= 5);
@@ -66,7 +67,7 @@ ok(Math.abs(after1 - (set.stock - 1)) < 1e-6 && Math.abs((set.owed - owed1) - se
 ok(got.some(g => g.to === '0775550099' || (g.text || g.message || '').includes(d1.no)), 'the supplier is texted', got.length + ' text(s)');
 const slips1 = await pg.evaluate(() => window.__slips);
 ok(slips1.some(s => /WARRANTY RETURN/.test(s.html) && /REPLACEMENT GIVEN TODAY/.test(s.html) && s.html.includes(d1.no)), "the customer's slip prints: WARRANTY RETURN, replacement given");
-ok(await pg.evaluate(() => /DAMAGE|Damage tags/i.test((document.querySelector('.modal') || {}).textContent || '')), 'the barcode label is ready to print');
+ok(await pg.evaluate(() => window.__labs.length === 1 && window.__labs[0].n === 3 && /DAMAGED/.test(window.__labs[0].tag.head)), 'three barcode labels go to the label printer');
 await pg.evaluate(() => document.querySelectorAll('.modal').forEach(m => m.remove()));
 
 // 2. payments to that supplier are held
