@@ -42,6 +42,7 @@ const mine = await pg.evaluate((id) => { const S = window.eval('S'), D = window.
   S.user = { name: e.userName || e.name, role: 'Salesman', perms: ['attendance_view'] };
   ['phone', 'address', 'nic', 'dob', 'emgName', 'emgPhone', 'bankAcc', 'detailsAt'].forEach(k => delete e[k]);
   const u = S.users.find(x => x.name === S.user.name); if (u) delete u.phone;
+  for (const d of Object.keys(S.shift.days)) if (d.startsWith(ym) && d !== ds && S.shift.days[d]) delete S.shift.days[d][id];   // only today's late arrival counts in this check
   S.leaves = (S.leaves || []).filter(l => l.who !== S.user.name);
   S.leaves.push({ id: 'lvT1', who: S.user.name, from: ym + '-28', to: ym + '-28', type: 'casual', half: false, reason: 'a wedding', status: 'approved', decidedBy: 'Afridh' },
     { id: 'lvT2', who: S.user.name, from: ym + '-27', to: ym + '-27', type: 'sick', half: true, status: 'pending' });
