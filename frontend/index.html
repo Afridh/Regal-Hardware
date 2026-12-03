@@ -6245,7 +6245,41 @@ function supWa(to,body){ const t=supTest(); return t?wa(t,`[TEST · for ${to||'n
 const ph2Of=(to)=>{ const d=String(to||'').replace(/\D/g,''); if(!/^0\d{9}$/.test(d)) return '';
   const x=S.customers.find(c=>c.id!==1&&c.active!==false&&c.phone2Sms&&String(c.phone||'').replace(/\D/g,'')===d)||(S.suppliers||[]).find(s=>s.active!==false&&s.phone2Sms&&String(s.phone||'').replace(/\D/g,'')===d)||(S.trades||[]).find(s=>s.active!==false&&s.phone2Sms&&String(s.phone||'').replace(/\D/g,'')===d);
   const p2=x?String(x.phone2||'').replace(/\D/g,''):''; return /^0\d{9}$/.test(p2)&&p2!==d?p2:'' };
+/* 3 Dec 2026, the owner asked: some customers live abroad and a text cannot reach them, so their account has an
+   email. Everything the shop texts a customer — the bill and its link, a payment received, a reminder, a
+   statement, an online order — now goes to that email as well; with no mobile on the account it goes by email
+   alone. Settings → Messages → Email switches it off. The sign-in code is never emailed. */
+const mailOfCust=(c)=>c&&c.id!==1&&typeof isEmail==='function'&&isEmail(c.email)?String(c.email).trim():'';
+const reach=(c)=>c?(c.phone||mailOfCust(c)):'';                    // where a message to them goes: the mobile, or the email when there is none
+const reachWord=(c)=>c&&c.phone?'texted':'emailed';
+const mailAlsoOn=()=>!!(CFG.mail&&CFG.mail.host&&CFG.mail.alsoTexts!==false);
+const custOfPhone=(to)=>{ const p=phone9(to); return p.length<9?null:(S.customers||[]).find(c=>c.id!==1&&c.active!==false&&phone9(c.phone)===p&&mailOfCust(c))||null };
+const mailLinks=(t)=>String(t).replace(/(^|[\s(])((?:[a-z0-9-]+\.)+[a-z]{2,}\/[^\s<)]*)/gi,(m,a,u)=>a+'https://'+u);
+function mailSubject(plain){
+  const line=String(plain||'').split('\n').map(x=>x.trim()).find(x=>x&&!/^(dear|hi|hello|ayubowan)\b/i.test(x))||'A message for you';
+  const t=line.replace(/[.:,;\s]+$/,''); return shopNice()+': '+(t.length>80?t.slice(0,77)+'…':t);
+}
+function mailText(to,body,plain){
+  const text=mailLinks(body), esc=(x)=>String(x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const html='<div style="font:15px/1.55 Arial,Helvetica,sans-serif;color:#1d1b1c">'+esc(text).replace(/(https:\/\/[^\s<]+)/g,'<a href="$1">$1</a>').replace(/\n/g,'<br>')+'</div>';
+  const m={id:'e'+Math.random().toString(36).slice(2,8),to,body,at:D(today)+' '+new Date().toTimeString().slice(0,5),status:'Sending the email',via:'mail'};
+  S.messages.unshift(m);
+  const end=(st)=>{ m.status=st; if(typeof persist==='function') persist(); if(typeof render==='function'&&S.view==='messages') render() };
+  if(!(CFG.mail&&CFG.mail.host)){ end('Email failed — email is not set up (Settings → Messages → Email)'); return m }
+  if(!(window.regalBridge&&regalBridge.online())){ end('Email failed — this till is not connected to the shop server'); return m }
+  fetch('/api/files/mail/send',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+regalBridge.token()},
+    body:JSON.stringify({to,subject:mailSubject(plain||body),text,html})})
+    .then(async r=>{ const j=await r.json().catch(()=>({})); end(r.ok?'Emailed':'Email failed — '+(j.error||r.status)) })
+    .catch(e=>end('Email failed — '+(e.message||'network')));
+  return m;
+}
 function sms(to,body,aud,copy){
+  if(typeof isEmail==='function'&&isEmail(to)){                      // no mobile on the account: the email carries it
+    if(!aud&&tpl.last&&tpl.last.body===body) aud=TPL_AUD[tpl.last.key]||'customer';
+    return mailText(String(to).trim(),letter(aud||'customer',body),body) }
+  if(!copy&&mailAlsoOn()&&!(tpl.last&&tpl.last.body===body&&tpl.last.key==='otp')){
+    const a0=aud||((tpl.last&&tpl.last.body===body)?(TPL_AUD[tpl.last.key]||'customer'):msgAudience(to)), mc=a0==='customer'?custOfPhone(to):null;
+    if(mc) mailText(mailOfCust(mc),letter('customer',body),body) }
   if(!copy&&aud!=='owner'&&aud!=='staff'){ const p2=ph2Of(to); if(p2){ const r=sms(to,body,aud,true); sms(p2,body,aud,true); return r } }
   const plain=body;
   // a message from a template is written to whoever that template is for
@@ -6503,9 +6537,9 @@ function completeSale({lines,customerId,billDisc=0,pays,date=D(today),by=S.user.
   const v={invoice:inv.no,total:fmt(total),balance:fmt(credit),link:inv.link,
     customer:c?c.name:'Cash customer',outstanding:fmt(partyBal('C',(c||{}).id))};
   if(total<-0.005){ if(c&&c.id!==1&&c.phone&&CFG.msg.autoReturn!==false){
-      sms(c.phone,tpl('returnReceived',{return:inv.no,fromPart:returnOf?'\nFrom bill: '+returnOf:'',amount:fmt(-total),
+      sms(reach(c),tpl('returnReceived',{return:inv.no,fromPart:returnOf?'\nFrom bill: '+returnOf:'',amount:fmt(-total),
         how:acct?'It has been taken off your account.':'It has been refunded to you in cash.',outstanding:fmt(Math.max(0,partyBal('C',c.id)))}),'customer') } }
-  else if(c&&c.phone&&CFG.msg.autoBill){ sms(c.phone, tpl(credit>0?'creditSale':'cashSale',v)); inv.textedTo=mobNorm(c.phone) }   // remembered: choosing "e-bill" after does not text it again
+  else if(c&&reach(c)&&CFG.msg.autoBill){ sms(reach(c), tpl(credit>0?'creditSale':'cashSale',v)); inv.textedTo=mobNorm(c.phone)||mailOfCust(c) }   // remembered: choosing "e-bill" after does not text it again
   // a credit bill goes to a customer who keeps an email with us as the A5 invoice, in a PDF
   if(c&&c.id!==1&&credit>0.005&&isEmail(c.email)&&autoMailOn('autoInvoice')) setTimeout(()=>mailPaperAuto(invoiceMail(inv)),300);
 
@@ -7056,7 +7090,7 @@ function receiveCustomer({customerId,amount,method,bank,ref,against=[],date=D(to
  for(const s of [...chosen,...rest]){ const a=Math.min(rem,s.balance); s.balance=+(s.balance-a).toFixed(2); s.paid+=a; rem-=a; if(rem<=0)break }
   const c=C(customerId);
   notify('money',`${fmt(amount)} taken from ${c.name}${advance>0?' · '+fmt(advance)+' held as credit':''}`,'receipts');
-  if(CFG.msg.autoReceipt&&!quiet) sms(c.phone,tpl('paymentReceived',{amount:fmt(amount),receipt:rv.no,customer:c.name,outstanding:fmt(partyBal('C',c.id))}));
+  if(CFG.msg.autoReceipt&&!quiet) sms(reach(c),tpl('paymentReceived',{amount:fmt(amount),receipt:rv.no,customer:c.name,outstanding:fmt(partyBal('C',c.id))}));
   return rv;
 }
 /* which changes a cheque may go through — anything else is refused, and the
@@ -7487,7 +7521,7 @@ const CFG={
   provider:'smslenz.lk',sender:'RegalHW',live:false,apiUrl:'https://smslenz.lk/api',apiKey:'',userId:'',testOnly:'',supTestOn:true,supTestTo:'0769442270',timeout:30,autoBill:true,autoReceipt:true,ownerPays:true,autoOrder:true,autoSummary:true,fbOwner:true,ownerBills:'all',ownerMin:0,
   waMode:'chat',waPhoneId:'',waToken:'',waWabaId:'',waVerifyToken:'',waAuto:true,waTemplates:{},
    quietFrom:'21:00',quietTo:'07:00'},
- mail:{host:'',port:587,user:'',pass:'',from:'',cc:'',autoInvoice:true,autoVoucher:true},   // outgoing email — quotations, credit invoices and vouchers go from here
+ mail:{host:'',port:587,user:'',pass:'',from:'',cc:'',autoInvoice:true,autoVoucher:true,alsoTexts:true},   // outgoing email — quotations, credit invoices and vouchers go from here
  privacy:{on:false,key:'ctrl+shift+x',pct:35,hideCredit:true,minutes:20,dot:true},   // the privacy screen (owner only)
  shift:{url:'',user:'',autoPull:true},              // where the attendance records live — empty is this server
  // credit follow-up (the server sends these — backend/src/services/dues.js): reminders when the oldest unpaid
@@ -8518,7 +8552,8 @@ function settings(){
     <div class="f"><label>Send a test email</label><div style="display:flex;gap:6px;max-width:460px"><input id="mailTestTo" value="${CFG.mail.user||''}" placeholder="to…"><button class="btn tape" data-act="mailTest">Send</button></div><div class="muted" id="mailTestOut"></div></div>
     <div class="grid2" style="margin-top:6px">
      ${fld('mail.autoInvoice','','Email each credit invoice as a PDF to a customer who has an email on their account','check')}
-     ${fld('mail.autoVoucher','','Email receipt vouchers to customers, and payment vouchers to suppliers, as PDFs when a payment is recorded','check')}</div>
+     ${fld('mail.autoVoucher','','Email receipt vouchers to customers, and payment vouchers to suppliers, as PDFs when a payment is recorded','check')}
+     ${fld('mail.alsoTexts','','Email a customer everything the shop texts them — the bill link, payments, reminders, statements. A customer with no mobile (abroad) gets it by email alone','check')}</div>
     <div class="muted">Any bill or voucher can also be emailed by hand — the <b>Email PDF</b> button on the bill and on the voucher.</div>`;
 
   if(setTab==='mx'&&mxMay()) body=mxBody();
@@ -12144,6 +12179,7 @@ function applyKeptBooks(kept){
   /* 16 Nov 2026, the owner: the bill messages say "Click the link below to see your invoice:" with the link on its own line —
      in the shop's own wording too, where it still has the old "View your bill:" line */
   if(CFG.msg&&!CFG.msg.clickLink1){ ['cashSale','creditSale','billLink'].forEach(k=>{ const t=CFG.tpl&&CFG.tpl[k]; if(t&&/View your bill:\s*\{link\}/.test(t.text||'')) t.text=String(t.text).replace(/View your bill:\s*\{link\}/,'Click the link below to see your invoice:\n{link}') }); CFG.msg.clickLink1=true }
+  if(CFG.mail&&CFG.mail.alsoTexts===undefined) CFG.mail.alsoTexts=true;   // a customer's email gets what their mobile gets
   if(CFG.msg&&CFG.msg.staffLate===undefined){ CFG.msg.staffLate=true; CFG.msg.ownerLate=true }   // late, not checked in: the person and the owner are told
   if(CFG.msg&&CFG.msg.staffBreakOver===undefined) CFG.msg.staffBreakOver=true;   // the warning while still on a break
   /* 22 Oct 2026: the breaks the shop allows — breakfast 15 min, lunch 25 min, evening tea 15 min */
@@ -13066,7 +13102,7 @@ function webDispatch(no){
     const again=o.status==='despatched'; o.ship=ship; S.web.lastShip={mode,rider:ship.rider,riderPhone:ship.riderPhone,courier:ship.courier};
     if(!again) o.status='despatched';
     webEvent(o,(again?'Changed: ':'Sent out — ')+(mode==='rider'?`with ${ship.rider}${ship.riderPhone?' ('+ship.riderPhone+')':''}`:`by ${ship.courier}${ship.trackNo?', tracking '+ship.trackNo:''}`));
-    if(c.phone) sms(c.phone,`Your online order ${o.no} is on its way.\n`+(mode==='rider'?`${ship.rider} is bringing it${ship.riderPhone?' — '+ship.riderPhone:''}.`:`Sent by ${ship.courier}${ship.trackNo?'\nTracking No: '+ship.trackNo:''}${ship.trackUrl?'\n'+ship.trackUrl:''}`)+(o.cod&&o.cod.state==='due'?`\nPlease keep ${fmt(o.cod.amount)} ready.`:''),'customer');
+    if(reach(c)) sms(reach(c),`Your online order ${o.no} is on its way.\n`+(mode==='rider'?`${ship.rider} is bringing it${ship.riderPhone?' — '+ship.riderPhone:''}.`:`Sent by ${ship.courier}${ship.trackNo?'\nTracking No: '+ship.trackNo:''}${ship.trackUrl?'\n'+ship.trackUrl:''}`)+(o.cod&&o.cod.state==='due'?`\nPlease keep ${fmt(o.cod.amount)} ready.`:''),'customer');
     notify('order',`${o.no} sent out`,'weborders'); m.remove(); ordFollow(o); render(); toast(`${o.no} is on its way. ${ordNext(o)}`,'ok');
   };
 }
@@ -13825,7 +13861,7 @@ function webPlace(){
     events:[{by:c.name,at:new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}),what:'Order placed on the site'}]};
   S.web.orders.push(o); S.web.cart=[]; webView='mine';
   notify('order',`${c.name} ordered ${fmt(o.total)} online`,'weborders');
-  if(c.phone) sms(c.phone,`We have received your online order.\nOrder No: ${o.no}\nAmount: ${fmt(o.total)}\nWe will confirm it shortly.`,'customer');
+  if(reach(c)) sms(reach(c),`We have received your online order.\nOrder No: ${o.no}\nAmount: ${fmt(o.total)}\nWe will confirm it shortly.`,'customer');
   render(); toast(`${o.no} placed — it is with the shop now`);
 }
 function webShow(no){
@@ -13858,7 +13894,7 @@ function webSet(no,st,note){
     despatched:'Sent out',done:'Delivered',collected:'Collected'})[st]||st);
   // cash on delivery: once it is delivered the cash is with the rider (or courier) until it is handed in
   if(st==='done'&&o.cod&&o.cod.state==='due') o.cod.state=o.cod.amount>0?'with':'paid';
-  if(c.phone&&st!=='ready') sms(c.phone,`Your online order ${o.no}:\n${({accepted:'Accepted — we are packing it now.',
+  if(reach(c)&&st!=='ready') sms(reach(c),`Your online order ${o.no}:\n${({accepted:'Accepted — we are packing it now.',
     rejected:'Sorry, we could not take this order.'+(note?'\nReason: '+note:''),cancelled:'It has been cancelled.'+(note?'\nReason: '+note:'')+'\nPlease call us if anything is unclear.',
     done:'Delivered. Thank you for shopping with us.',collected:'Collected. Thank you for shopping with us.'})[st]||st}`,'customer');
   notify('order',`Online order ${o.no} — ${(STORE_ST[st]||[st])[0]}`,'weborders');
@@ -13913,7 +13949,7 @@ function webBilled(inv){
   const wo=S.pos.fromWeb&&S.web.orders.find(x=>x.no===S.pos.fromWeb); if(!wo) return;
   wo.invoice=inv.no; wo.status='invoiced'; webEvent(wo,'Billed as '+inv.no);
   if(wo.deliver&&wo.pay==='cod') wo.cod={state:(+inv.balance||0)>0?'due':'paid',amount:+(+inv.balance||0).toFixed(2)};
-  const c=C(wo.cid); if(c&&c.phone) sms(c.phone,`Your online order has been billed.\nOrder No: ${wo.no}\nBill No: ${inv.no}\nAmount: ${fmt(inv.total)}\n${wo.deliver?'We will send it out shortly and tell you who is bringing it.':'It is ready to collect at the counter.'}`,'customer');
+  const c=C(wo.cid); if(c&&reach(c)) sms(reach(c),`Your online order has been billed.\nOrder No: ${wo.no}\nBill No: ${inv.no}\nAmount: ${fmt(inv.total)}\n${wo.deliver?'We will send it out shortly and tell you who is bringing it.':'It is ready to collect at the counter.'}`,'customer');
 }
 /* 28 Nov 2026: the website no longer puts a delivery charge on an order — the shop calls the customer with it once the order
    is confirmed. So billing a delivery asks for the charge agreed with them; it goes on the bill as its own line. */
@@ -15930,20 +15966,20 @@ function remindModal(ids){
   const list=ids.map(id=>C(id)).filter(c=>c&&c.id!==1&&partyBal('C',c.id)>0.005);
   if(!list.length) return toast('Nobody there owes anything');
   if(list.length===1){
-    const c=list[0]; if(!c.phone) return toast('No mobile number for '+c.name+' — add it on their record');
+    const c=list[0]; if(!reach(c)) return toast('No mobile number or email for '+c.name+' — add one on their record');
     const m=modal(`<h2>📱 Payment reminder — ${noteEsc(c.name)}</h2>
-     <div class="muted">${noteEsc(c.phone)} · ${fmt(partyBal('C',c.id))} outstanding · oldest bill ${remindOldest(c)} days${remindAgo(c)?' · last reminded '+remindAgo(c):''}</div>
+     <div class="muted">${noteEsc(c.phone||mailOfCust(c))}${c.phone&&mailOfCust(c)&&mailAlsoOn()?' and '+noteEsc(mailOfCust(c)):''} · ${fmt(partyBal('C',c.id))} outstanding · oldest bill ${remindOldest(c)} days${remindAgo(c)?' · last reminded '+remindAgo(c):''}</div>
      <div class="f" style="margin-top:10px"><label>The message <span class="muted">— change anything before it goes</span></label>
       <textarea id="rmT" rows="7" style="width:100%;border:1px solid var(--line);border-radius:var(--r);padding:10px;font:inherit">${noteEsc(remindText(c))}</textarea></div>
      <div class="muted">The shop's greeting and sign-off are added, as on every text.</div>
      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;flex-wrap:wrap">
       <button class="btn ghost" data-act="closeModal">Cancel</button>
-      <button class="btn ghost wa" id="rmWa">${WA_ICON} WhatsApp</button>
-      <button class="btn tape" id="rmGo">Send the text <i class="kbd">Ctrl+Enter</i></button></div>`);
+      ${c.phone?`<button class="btn ghost wa" id="rmWa">${WA_ICON} WhatsApp</button>`:''}
+      <button class="btn tape" id="rmGo">${c.phone?'Send the text':'Send the email'} <i class="kbd">Ctrl+Enter</i></button></div>`);
     const send=(how)=>{ const body=m.querySelector('#rmT').value.trim(); if(!body) return toast('The message is empty');
-      if(how==='text') sms(c.phone,body,'customer'); else wa(c.phone,body,remindKey(c),null,'customer');
-      remindMark(c,how==='text'?'text':'WhatsApp'); m.remove(); persist(true); render(); toast(`Reminder ${how==='text'?'texted':'on WhatsApp'} to ${c.name}`,'ok') };
-    m.querySelector('#rmGo').onclick=()=>send('text'); m.querySelector('#rmWa').onclick=()=>send('wa');
+      if(how==='text') sms(reach(c),body,'customer'); else wa(c.phone,body,remindKey(c),null,'customer');
+      remindMark(c,how==='text'?(c.phone?'text':'email'):'WhatsApp'); m.remove(); persist(true); render(); toast(`Reminder ${how==='text'?reachWord(c):'on WhatsApp'} to ${c.name}`,'ok') };
+    m.querySelector('#rmGo').onclick=()=>send('text'); if(m.querySelector('#rmWa')) m.querySelector('#rmWa').onclick=()=>send('wa');
     m.querySelector('#rmT').addEventListener('keydown',e=>{ if(e.key==='Enter'&&e.ctrlKey){ e.preventDefault(); send('text') } });
     setTimeout(()=>m.querySelector('#rmGo').focus(),40);
     return;
@@ -15952,15 +15988,15 @@ function remindModal(ids){
   const recent=c=>{ const at=remindLast(c); return at&&(today-new Date(String(at).slice(0,10)))/864e5<3 };
   const m=modal(`<h2>📱 Payment reminders — ${list.length} customers</h2>
    <div class="muted" style="margin-bottom:8px">Each one gets their own outstanding and their own oldest bill, in the wording for how late it is. Untick anyone to leave out.</div>
-   <div style="max-height:48vh;overflow:auto"><table class="tbl"><tr><th></th><th>Customer</th><th>Mobile</th><th>Oldest</th><th class="n">Outstanding</th><th>Last reminded</th></tr>
-    ${list.map(c=>`<tr><td><input type="checkbox" data-rm="${c.id}" ${c.phone&&!recent(c)?'checked':''} ${c.phone?'':'disabled'}></td><td><b>${noteEsc(c.name)}</b></td><td>${c.phone?noteEsc(c.phone):'<span class="tag warn">no mobile</span>'}</td>
+   <div style="max-height:48vh;overflow:auto"><table class="tbl"><tr><th></th><th>Customer</th><th>Mobile / email</th><th>Oldest</th><th class="n">Outstanding</th><th>Last reminded</th></tr>
+    ${list.map(c=>`<tr><td><input type="checkbox" data-rm="${c.id}" ${reach(c)&&!recent(c)?'checked':''} ${reach(c)?'':'disabled'}></td><td><b>${noteEsc(c.name)}</b></td><td>${reach(c)?noteEsc(reach(c)):'<span class="tag warn">no mobile or email</span>'}</td>
       <td>${remindOldest(c)} days</td><td class="n">${fmt(partyBal('C',c.id))}</td><td class="muted">${remindAgo(c)||'—'}</td></tr>`).join('')}</table></div>
    <details style="margin-top:8px"><summary class="muted" style="cursor:pointer">How it reads — for ${noteEsc(list[0].name)}</summary><pre style="white-space:pre-wrap;font:inherit;background:var(--panel);padding:10px;border-radius:8px">${noteEsc(remindText(list[0]))}</pre></details>
    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn ghost" data-act="closeModal">Cancel</button><button class="btn tape" id="rmAll">Send the texts</button></div>`);
-  const count=()=>{ const n=m.querySelectorAll('[data-rm]:checked').length; const b=m.querySelector('#rmAll'); b.textContent=n?`Send ${n} text${n===1?'':'s'}`:'Nobody ticked'; b.disabled=!n };
+  const count=()=>{ const n=m.querySelectorAll('[data-rm]:checked').length; const b=m.querySelector('#rmAll'); b.textContent=n?`Send ${n} reminder${n===1?'':'s'}`:'Nobody ticked'; b.disabled=!n };
   m.querySelectorAll('[data-rm]').forEach(x=>x.onchange=count); count();
   m.querySelector('#rmAll').onclick=()=>{ const go=[...m.querySelectorAll('[data-rm]:checked')].map(x=>C(+x.dataset.rm)).filter(Boolean);
-    go.forEach(c=>{ sms(c.phone,remindText(c),'customer'); remindMark(c,'text') });
+    go.forEach(c=>{ sms(reach(c),remindText(c),'customer'); remindMark(c,c.phone?'text':'email') });
     recTicked.clear(); m.remove(); persist(true); render(); toast(`${go.length} reminder${go.length===1?'':'s'} texted`,'ok') };
 }
 
@@ -20925,21 +20961,21 @@ function askSize(inv){
   const c=C(inv.customerId);
   if(typeof CS!=='undefined'&&CS.paper){ const k=CS.paper; CS.paper=null; if(k!=='none') S.pos.lastBill=k; return printAnim(inv,k) }   // picked on the bill itself — no question
   const given=billNumberGiven; billNumberGiven=false;
-  if(!CFG.done.askSize){ S.pos.lastBill=def; const k=def==='sms'&&!c.phone?'r80':def;
+  if(!CFG.done.askSize){ S.pos.lastBill=def; const k=def==='sms'&&!reach(c)?'r80':def;
     if(given&&c.phone&&CFG.msg.autoBill&&inv.total>0.005&&k!=='sms'&&!creditPrints(inv)) return askPrintBill(inv,k);   // a credit bill prints without asking (18 Nov 2026)
     return printAnim(inv,k) }
   const opts=[...(kind==='CREDIT'?[]:[['r80','1','80mm Till receipt','80mm thermal — quick for the counter']]),
               ['a5','2','Printed bill','A5 landscape — full bill with outstanding boxes'],
-              ['sms','3','e-Bill by text',c.phone?`link to ${maskP(c.phone)}`:'no mobile on file'],
+              ['sms','3',c.phone||!mailOfCust(c)?'e-Bill by text':'e-Bill by email',c.phone?`link to ${maskP(c.phone)}`:mailOfCust(c)?`link to ${mailOfCust(c)}`:'no mobile or email on file'],
               ['none','4','No print','save the bill — nothing printed']];
   let cur=def;
-  if(cur==='sms'&&!c.phone) cur='r80';
-  const validKeys=opts.filter(o=>!(o[0]==='sms'&&!c.phone)).map(o=>o[0]);
+  if(cur==='sms'&&!reach(c)) cur='r80';
+  const validKeys=opts.filter(o=>!(o[0]==='sms'&&!reach(c))).map(o=>o[0]);
   if(!validKeys.includes(cur)) cur=validKeys[0]||'r80';
 
   const m=modal(`<div class="sizeq redcard"><h2>${inv.no} — ${kind==='CREDIT'?'credit bill':'cash bill'} · ${fmt(inv.total)}<span class="sz-tag ${kind==='CREDIT'?'cr':''}">${kind==='CREDIT'?(inv.paid>0.005?'part paid':'on account'):'✓ Paid'}</span></h2>
    <div class="muted">Which bill? Enter prints it · ◄ ► to move · or 1 2 3 4 (4 is no print)</div>
-   <div class="billpick">${opts.map(([k,n,l,sub])=>`<button class="pick ${k===cur?'def on':''}" data-bill="${k}" ${k==='sms'&&!c.phone?'disabled':''}>
+   <div class="billpick">${opts.map(([k,n,l,sub])=>`<button class="pick ${k===cur?'def on':''}" data-bill="${k}" ${k==='sms'&&!reach(c)?'disabled':''}>
      <i>${n}</i><svg class="sz-ic" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${({r80:'M7 3h10v18l-2-1.5L13 21l-2-1.5L9 21l-2-1.5zM9 8h6M9 12h6',a5:'M6 2h9l5 5v15H6zM14 2v6h6M9 13h8M9 17h8',sms:'M4 4h16v12H8l-4 4zM8 9h8M8 12h5',none:'M6 6l12 12M18 6L6 18'})[k]}"/></svg><b>${l}</b><span>${sub}</span>${k===cur?'<em>selected</em>':''}</button>`).join('')}</div>
    <label class="chk" style="margin-top:10px"><input type="checkbox" id="szRemember" ${CFG.done.rememberPick&&kind==='CREDIT'?'checked':''}> remember my choice for ${kind==='CREDIT'?'credit':'cash'} bills</label>
    </div>`);
@@ -21040,10 +21076,10 @@ function printAnim(inv,k){
        <b>Printing ${k==='a5'?'the A5 bill':'the till receipt'}</b><span>${inv.no} · ${fmt(inv.total)}${inv.balance>0?' · '+fmt(inv.balance)+' on account':''}</span></div>`;
   document.body.appendChild(el);
   const done=()=>{ el.classList.add('out'); setTimeout(()=>el.remove(),260);
-    if(k==='sms'){ if(c.phone){
+    if(k==='sms'){ if(reach(c)){
         // the bill was texted to this number as it was saved (Settings → Messages, "text the bill"): once is enough (8 Nov 2026: bill 10184 went twice)
-        if(inv.textedTo&&inv.textedTo===mobNorm(c.phone)) toast(`e-bill already texted to ${c.name} — not sent twice`,'ok');
-        else { sms(c.phone,tpl('billLink',{invoice:inv.no,total:fmt(inv.total),balancePart:inv.balance>0.005?'\nStill to pay: '+fmt(inv.balance):'',link:inv.link})); inv.textedTo=mobNorm(c.phone); toast(`e-bill texted to ${c.name}`) }
+        if(inv.textedTo&&inv.textedTo===(mobNorm(c.phone)||mailOfCust(c))) toast(`e-bill already ${reachWord(c)} to ${c.name} — not sent twice`,'ok');
+        else { sms(reach(c),tpl('billLink',{invoice:inv.no,total:fmt(inv.total),balancePart:inv.balance>0.005?'\nStill to pay: '+fmt(inv.balance):'',link:inv.link})); inv.textedTo=mobNorm(c.phone)||mailOfCust(c); toast(`e-bill ${reachWord(c)} to ${c.name}`) }
         if(creditPrints(inv)){ printBill(inv,'a5'); printCreditCopies(inv) } }
       else printBill(inv,'r80') }
     else if(CFG.done.preview) showInvoice(inv,k); else { printBill(inv,k); if(k==='a5'&&creditPrints(inv)) printCreditCopies(inv) } };   // straight to the printer unless a preview is asked for in Settings
@@ -22671,12 +22707,12 @@ const PAY_KEYS=[
   {k:'q',code:'CHEQUE',label:'Cheque',hint:'Q'},
   {k:'a',code:'CARD',label:'Card / transfer',hint:'A'}];
 function askBill(m,pays,change,c,total,override){
-  const canSms=!!c.phone;
+  const canSms=!!reach(c);
   let cur=S.pos.lastBill||'r80';
   if(cur==='sms'&&!canSms) cur='r80';
   const opts=[['r80','1','Till receipt','80mm thermal'],
               ['a5','2','Printed bill','A5 landscape'],
-              ['sms','3','e-Bill',canSms?'link by SMS to '+c.phone:'no mobile on file']];
+              ['sms','3','e-Bill',c.phone?'link by SMS to '+c.phone:canSms?'link by email to '+mailOfCust(c):'no mobile or email on file']];
   const valid=opts.filter(o=>!(o[0]==='sms'&&!canSms)).map(o=>o[0]);
   if(!valid.includes(cur)) cur=valid[0]||'r80';
 
@@ -22703,7 +22739,7 @@ function askBill(m,pays,change,c,total,override){
       clearPosDraft(); S.pos={lines:[],customer:null,salesman:null,billDisc:0,sel:-1,entry:null,lastBill:how};
       m.remove();
       persist(true);
-      if(how==='sms'){ render(); toast(`${inv.no} done · e-Bill texted to ${c.phone}`); smsSentModal(inv,c) }
+      if(how==='sms'){ render(); toast(`${inv.no} done · e-Bill ${reachWord(c)} to ${reach(c)}`); smsSentModal(inv,c) }
       else { showInvoice(inv,how); render(); toast(`${inv.no} done · ${fmt(inv.total)}${change>0?' · change '+fmt(change):''}`) }
     }catch(err){toast(err.message)}
   };
@@ -22729,7 +22765,7 @@ function askBill(m,pays,change,c,total,override){
   renderStage();
 }
 function smsSentModal(inv,c){
-  modal(`<h2>e-Bill sent</h2><div class="muted">${c.name} · ${c.phone}</div>
+  modal(`<h2>e-Bill sent</h2><div class="muted">${c.name} · ${reach(c)}</div>
    <pre class="sms" style="margin-top:10px">${S.messages[0].body}</pre>
    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
     <button class="btn ghost" data-act="invoice" data-no="${inv.no}">Print it as well</button>
@@ -23833,7 +23869,7 @@ function editSaleModal(no){
     inv.customerId=newCust; inv.date=newDate||inv.date; inv.note=newNote.trim(); inv.touched={date:D(today),time:new Date().toLocaleTimeString('en-GB')};
     inv.edits=(inv.edits||[]).concat([{at:D(today),by:S.user.name,why:why+(custChanged?' · moved to '+C(newCust).name:''),from:oldTotal,to:newTotal}]);
     notify('warn',`${S.user.name} changed bill ${inv.no} — ${fmt(oldTotal)} to ${fmt(newTotal)}`,'bills');
-    if(c.phone&&CFG.msg.autoBill) sms(c.phone,`Your bill has been corrected.\nBill No: ${inv.no}\nNew amount: ${fmt(newTotal)}${inv.balance?`\nStill to pay: ${fmt(inv.balance)}`:''}${why?`\nReason: ${why}`:''}`,'customer');
+    if(reach(c)&&CFG.msg.autoBill) sms(reach(c),`Your bill has been corrected.\nBill No: ${inv.no}\nNew amount: ${fmt(newTotal)}${inv.balance?`\nStill to pay: ${fmt(inv.balance)}`:''}${why?`\nReason: ${why}`:''}`,'customer');
     m.remove(); render(); showInvoice(inv,'r80'); sendBillView(inv);
     toast(`${inv.no} changed · ${fmt(oldTotal)} to ${fmt(newTotal)}`);
   };
@@ -24006,7 +24042,7 @@ function billCancelNow(no,why,by,askedBy){
   logTrail('billCancelled',`${no} — ${fmt(was.total)} cancelled${askedBy?` (asked by ${askedBy}, approved by ${by})`:''}`,{amount:was.total,who:c.name,ref:no,why,
     bill:{ref:no+' (as it was)',lines:was.lines,customer:inv.customerId,billDisc:was.billDisc,date:inv.date,user:inv.by}});
   notify('warn',`${by} cancelled bill ${no} — ${fmt(was.total)}${c.id&&c.id!==1?' · '+c.name:''}`,'bills');
-  if(c.id&&c.id!==1&&c.phone&&CFG.msg.autoBill) sms(c.phone,`Your bill has been cancelled.\nBill No: ${no}\nAmount: ${fmt(was.total)}\nOutstanding now: ${fmt(Math.max(0,partyBal('C',c.id)))}`,'customer');
+  if(c.id&&c.id!==1&&reach(c)&&CFG.msg.autoBill) sms(reach(c),`Your bill has been cancelled.\nBill No: ${no}\nAmount: ${fmt(was.total)}\nOutstanding now: ${fmt(Math.max(0,partyBal('C',c.id)))}`,'customer');
   return inv;
 }
 function billCancelAsk(no){
@@ -24085,7 +24121,7 @@ function finishRemake(r,fresh){
   logTrail('billRemade',`${old.no} — ${fmt(old.total)} became ${fmt(fresh.total)}`,
     {amount:fresh.total-old.total,who:c.name,ref:old.no,why:r.why||'',
      bill:{ref:old.no+' (as it was)',lines:old.lines.map(l=>({...l})),customer:old.customerId,billDisc:old.billDisc||0,date:old.date,user:old.by}});
-  if(c.phone&&CFG.msg.autoBill) sms(c.phone,`Your bill has been re-issued.\nBill No: ${old.no}\nAmount: ${fmt(fresh.total)}${fresh.balance?`\nStill to pay: ${fmt(fresh.balance)}`:''}`,'customer');
+  if(reach(c)&&CFG.msg.autoBill) sms(reach(c),`Your bill has been re-issued.\nBill No: ${old.no}\nAmount: ${fmt(fresh.total)}${fresh.balance?`\nStill to pay: ${fmt(fresh.balance)}`:''}`,'customer');
   return fresh;
 }
 /* ================== ONLINE PRODUCTS ==================
@@ -26837,7 +26873,7 @@ function applySaleAdjust(no,v,why,note,by){
   inv.adjustments=(inv.adjustments||[]).concat([{amount:v,why,note,date:D(today),by:by||S.user.name}]);
   post(D(today),`${ADJ_REASONS.find(r=>r[0]===why)[1]} on ${inv.no}${note?' — '+note:''}`,inv.no,
     [{ac:'4110',dr:v},{ac:'1100',cr:v,party:{type:'C',id:c.id}}]);
-  if(c.phone&&CFG.msg.autoReceipt) sms(c.phone,`An amount has been taken off your bill.\nBill No: ${inv.no}\nAmount off: ${fmt(v)}\nReason: ${ADJ_REASONS.find(r=>r[0]===why)[1]}\nYou now owe: ${fmt(partyBal('C',c.id))}`,'customer');
+  if(reach(c)&&CFG.msg.autoReceipt) sms(reach(c),`An amount has been taken off your bill.\nBill No: ${inv.no}\nAmount off: ${fmt(v)}\nReason: ${ADJ_REASONS.find(r=>r[0]===why)[1]}\nYou now owe: ${fmt(partyBal('C',c.id))}`,'customer');
 }
 function applyPurAdjust(no,v,why,note,by){
   const pur=S.purchases.find(x=>x.no===no); if(!pur) throw new Error('Purchase '+no+' not found');
@@ -27629,7 +27665,7 @@ function custModal(id,preset){
     <div class="f"><label>&nbsp;</label><label class="chk"><input type="checkbox" id="cmBoth" ${c&&c.phone2Sms?'checked':''}> send texts to both numbers</label></div></div>
    <div class="grid2">
     <div class="f"><label>Address</label><input id="cmAddr" value="${c?(c.address||'').replace(/"/g,'&quot;'):''}" placeholder="Town, road, landmark"></div>
-    <div class="f"><label>Email <span class="muted">(credit invoices and receipts go here as PDFs)</span></label><input id="cmEmail" type="email" value="${c?(c.email||'').replace(/"/g,'&quot;'):''}" placeholder="name@company.lk"></div></div>
+    <div class="f"><label>Email <span class="muted">(bills, payments and reminders go here too — for a customer abroad, leave the mobile empty)</span></label><input id="cmEmail" type="email" value="${c?(c.email||'').replace(/"/g,'&quot;'):''}" placeholder="name@company.lk"></div></div>
    <div class="grid2">
     <div class="f"><label>Prices</label><select id="cmLevel"><option value="retail" ${!c||c.level==='retail'?'selected':''}>Retail</option><option value="wholesale" ${c&&c.level==='wholesale'?'selected':''}>Wholesale</option>${['A','B','C'].map(k=>`<option value="${k}" ${c&&c.level===k?'selected':''}>Category ${k}</option>`).join('')}</select></div>
     <div class="f"><label>Credit limit (Rs)</label><input id="cmLimit" type="number" step="1000" value="${c?c.limit:25000}"></div></div>
@@ -27982,7 +28018,7 @@ function payTexts(rvs,{customer=true}={}){
   const amount=rvs.reduce((a,r)=>a+(+r.amount||0),0), receipt=rvs.map(r=>r.no).join(', '), owes=fmt(partyBal('C',c.id));
   const how=[...new Set(rvs.map(r=>({CASH:'cash',CHEQUE:'cheque',CARD:'card',BANK:'bank transfer'})[r.method]||String(r.method).toLowerCase()))].join(' + ');
   const out={};
-  if(customer&&CFG.msg.autoReceipt&&c.phone){ sms(c.phone,tpl('paymentReceived',{amount:fmt(amount),receipt,customer:c.name,outstanding:owes})); out.customer=c.phone }
+  if(customer&&CFG.msg.autoReceipt&&reach(c)){ sms(reach(c),tpl('paymentReceived',{amount:fmt(amount),receipt,customer:c.name,outstanding:owes})); out.customer=reach(c) }
   const own=String((CFG.shop&&CFG.shop.owner)||'').split(/[,;\s]+/)[0].replace(/\D/g,'');
   const same=c.phone&&String(c.phone).replace(/\D/g,'').slice(-9)===own.slice(-9);
   if(own&&CFG.msg.ownerPays!==false&&!same&&amount>=(+CFG.msg.ownerPayMin||0)){
@@ -28036,8 +28072,8 @@ function statement(id,mode){
   const c=C(id), open=S.sales.filter(s=>s.customerId===id&&s.balance>0).sort((a,b)=>a.date.localeCompare(b.date));
   const owed=partyBal('C',id);
   if(mode==='sms'){
-    if(!c.phone) return toast('No mobile number for '+c.name);
-    sms(c.phone,tpl('statement',{customer:c.name,count:open.length,outstanding:fmt(owed),link:myLink(c)}));
+    if(!reach(c)) return toast('No mobile number or email for '+c.name);
+    sms(reach(c),tpl('statement',{customer:c.name,count:open.length,outstanding:fmt(owed),link:myLink(c)}));
     render(); return toast('Statement texted to '+c.phone);
   }
   document.querySelectorAll('.modal .st5-box').forEach(x=>{ const m=x.closest('.modal'); if(m) m.remove() });
@@ -32024,7 +32060,7 @@ function damageMoveModal(no){
     <button class="btn tape" id="dvOk">Save</button></div>`);
   m.querySelector('#dvOk').onclick=()=>{
     try{ damageSet(no,m.querySelector('#dvTo').value,m.querySelector('#dvNote').value);
-      if(d.toHand&&!d.readyTold){ const c=C(d.cid); d.readyTold=true; if(c&&c.phone) sms(c.phone,tpl('dmgReady',{customer:c.name,item:(P(d.pid)||{}).name||'item',no:d.no}),'customer') }
+      if(d.toHand&&!d.readyTold){ const c=C(d.cid); d.readyTold=true; if(c&&reach(c)) sms(reach(c),tpl('dmgReady',{customer:c.name,item:(P(d.pid)||{}).name||'item',no:d.no}),'customer') }
       m.remove(); persist(true); render(); toast(d.no+' updated','ok');
     }catch(e){ toast(e.message,'bad') }
   };
@@ -33071,7 +33107,7 @@ function bounceModal(no,dir){
           customerId:cb.id,pays:[{method:'CREDIT',amount:0}],override:true}) }catch(e){ toast('The charge did not go on their account: '+e.message) } } }
     const smsBox=m.querySelector('#bcSms');
     if(dir==='RECEIVED'&&smsBox&&smsBox.checked){ const c=S.customers.find(x=>x.name===ch.party);
-      if(c&&c.phone) sms(c.phone,`Your cheque has been returned by the bank.\nCheque No: ${ch.no}\nAmount: ${fmt(ch.amount)}\nReason: ${why}\nBalance now: ${fmt(partyBal('C',c.id))}\nPlease call the shop.`,'customer') }
+      if(c&&reach(c)) sms(reach(c),`Your cheque has been returned by the bank.\nCheque No: ${ch.no}\nAmount: ${fmt(ch.amount)}\nReason: ${why}\nBalance now: ${fmt(partyBal('C',c.id))}\nPlease call the shop.`,'customer') }
     notify('cheque',`Cheque ${ch.no} for ${fmt(ch.amount)} bounced`,dir==='RECEIVED'?'chequesIn':'chequesOut');
     m.remove(); render(); toast(`${ch.no} marked bounced${charge?' · '+fmt(charge)+' charge posted':''}`);
   };
@@ -33673,7 +33709,7 @@ function planNew(no){
     const id='ep'+Date.now().toString(36), pno='EP-'+String(plansAll().length+1).padStart(4,'0'), bills=x.bills.map(s=>s.no);
     if(x.fee>0) try{ const fb=completeSale({lines:[{pid:OPEN_PID,name:`Easy-payment plan fee (${pno})`,qty:1,price:+x.fee.toFixed(2),disc:0,open:true}],customerId:c.id,pays:[{method:'CREDIT',amount:0}],override:true}); bills.push(fb.no) }catch(e){ return toast(e.message) }
     plansAll().push({id,no:pno,cid:c.id,bills,total:x.total,fee:x.fee,parts:x.parts,status:'open',made:D(today),by:S.user.name});
-    if(g('epS').checked&&c.phone) sms(c.phone,tpl('planMade',{customer:c.name,parts:String(x.parts.length),amount:money2(x.parts[0].amount),due:x.parts[0].due,total:money2(x.total),link:myLink(c)}),'customer');
+    if(g('epS').checked&&reach(c)) sms(reach(c),tpl('planMade',{customer:c.name,parts:String(x.parts.length),amount:money2(x.parts[0].amount),due:x.parts[0].due,total:money2(x.total),link:myLink(c)}),'customer');
     m.remove(); persist(true); render(); toast(`${pno}: ${x.parts.length} parts of ${money2(x.parts[0].amount)}, first on ${x.parts[0].due}`,'ok') };
 }
 function planView(id){
@@ -37048,7 +37084,7 @@ document.addEventListener('click',e=>{
       const panel=document.querySelector('.cu-panel');
       if(panel){ document.querySelectorAll('.cu-row').forEach(r=>r.classList.toggle('sel',+r.dataset.id===id)); panel.innerHTML='<div class="cu-loading"><i></i>Opening…</div>'; setTimeout(()=>{ custSel=id; render() },160) }
       else { custSel=id; render() } },
-    custPay:()=>custPayModal(+a.dataset.id,ptTicked('C',+a.dataset.id)), ptick:()=>ptTick(a.dataset.pk,+a.dataset.id,a.dataset.no), stmt:()=>{const c=C(+a.dataset.id);sms(c.phone,`Here is your account summary.\nUnpaid bills: ${S.sales.filter(s=>s.customerId===c.id&&s.balance>0).length}\nTotal outstanding: ${fmt(partyBal('C',c.id))}\nPlease settle by the month end.`,'customer');toast('Statement SMS queued')},
+    custPay:()=>custPayModal(+a.dataset.id,ptTicked('C',+a.dataset.id)), ptick:()=>ptTick(a.dataset.pk,+a.dataset.id,a.dataset.no), stmt:()=>{const c=C(+a.dataset.id);sms(reach(c),`Here is your account summary.\nUnpaid bills: ${S.sales.filter(s=>s.customerId===c.id&&s.balance>0).length}\nTotal outstanding: ${fmt(partyBal('C',c.id))}\nPlease settle by the month end.`,'customer');toast('Statement SMS queued')},
     sup:()=>{ const id=+a.dataset.id; if(id===supSel&&S.view==='suppliers') return;
       const panel=document.querySelector('.cu-panel');
       if(panel&&S.view==='suppliers'){ document.querySelectorAll('.cu-row').forEach(r=>r.classList.toggle('sel',+r.dataset.id===id)); panel.innerHTML='<div class="cu-loading"><i></i>Opening…</div>'; setTimeout(()=>{ supSel=id; render() },160) }
