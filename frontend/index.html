@@ -3294,6 +3294,32 @@ tr.rowlink button{cursor:pointer}
 /* the labels themselves print black on white at real sizes */
 .lbl{background:#fff;color:#000;border:1px solid #000;font-family:Arial,Helvetica,sans-serif;padding:3mm;
  display:flex;flex-direction:column;gap:1px;page-break-inside:avoid}
+/* the employee summary page (Attendance & pay -> Summary) */
+.es-top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.es-who{display:flex;align-items:center;gap:12px}.es-who h2{margin:0;font-size:20px}
+.es-av{width:48px;height:48px;border-radius:50%;background:#231B16;color:#F0A81E;display:grid;place-items:center;font:800 20px Archivo,sans-serif;flex:none}
+.es-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+@media (max-width:1000px){.es-grid{grid-template-columns:1fr}}
+.es-grid>.es-sec,.es-sec{margin:0!important;padding:14px 16px}.es-h{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:10px}.es-h h2{margin:0;font-size:16px}
+.es-figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:8px;margin-bottom:12px}
+.es-fig{background:rgba(35,27,22,.045);border-radius:12px;padding:8px 10px;display:flex;flex-direction:column;min-width:0}
+.es-fig span{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--steel)}
+.es-fig b{font:800 17px Archivo,sans-serif;line-height:1.25;overflow-wrap:anywhere}.es-fig small{font-size:11px;color:var(--steel)}
+.es-fig.good b{color:#1E8A5A}.es-fig.warn b{color:#B45309}.es-fig.bad b{color:#B42318}
+.es-cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.es-cal i{font-style:normal;text-align:center;font-size:12px;font-weight:700;padding:6px 0;border-radius:8px;background:#F1F5F9;color:#64748B}
+.es-cal i.dow{background:none;font-size:10px;color:var(--steel);padding:0}.es-cal i.blank{background:none}
+.es-cal i.ok,.es-key i.ok{background:#D1FAE5;color:#065F46}.es-cal i.late,.es-key i.late{background:#FDE68A;color:#92400E}
+.es-cal i.abs,.es-key i.abs{background:#FECACA;color:#991B1B}.es-cal i.lv,.es-key i.lv{background:#BFDBFE;color:#1E40AF}
+.es-cal i.off,.es-key i.off{background:#E2E8F0;color:#94A3B8}.es-cal i.none,.es-key i.none{background:#fff;border:1px dashed #CBD5E1;color:#94A3B8;padding:5px 0}.es-cal i.fut{background:none;color:#CBD5E1}
+.es-key{display:flex;gap:10px;flex-wrap:wrap;font-size:11px;color:var(--steel);margin-top:8px}.es-key span{display:inline-flex;align-items:center;gap:4px}.es-key i{width:11px;height:11px;border-radius:3px;display:inline-block;padding:0!important}
+.es-weeks{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:10px;align-items:end;height:120px;padding:4px 6px 0}
+.es-weeks div{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:3px}
+.es-weeks u{display:block;width:100%;max-width:44px;border-radius:8px 8px 3px 3px;background:#2F6B4F;min-height:3px;text-decoration:none}
+.es-weeks b{font-size:11.5px}.es-weeks small{font-size:10.5px;color:var(--steel)}
+.es-pay{width:100%}.es-pay td{padding:6px 4px}.es-pay tr.tot td{font-weight:800;font-size:15px;border-top:2px solid var(--ink)}
+.es-det{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px}.es-det span{display:block;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--steel)}.es-det b{overflow-wrap:anywhere}
+tr.es-now td{font-weight:700;background:rgba(240,168,30,.12)}
 /* "lbl" is also the small heading over a figure on the attendance cards: that one is not a barcode label */
 .bc-metric .lbl{background:none;border:0;padding:0;font-family:inherit;display:block;color:var(--steel)}
 .lbl-s1{width:50mm;height:30mm}
@@ -11104,7 +11130,7 @@ function socStore(status){
    from their phones is still there — Sync brings those punches down and Send the roll
    up pushes the staff list back, so the board on a phone and this page never disagree. */
 
-const PAY_TABS=[['today','Today'],['sheet','Attendance'],['pay','Payroll'],
+const PAY_TABS=[['today','Today'],['sheet','Attendance'],['sum','Summary'],['pay','Payroll'],
                 ['money','Payments'],['trends','Trends'],['staff','Staff'],['rules','Rules']];
 const DAY_MARK={work:['P','ok'],absent:['A','bad'],holiday:['H','muted'],leave:['L','blue'],none:['','']};
 
@@ -11192,6 +11218,113 @@ function attendPerson(e,mk){
       <td>${f.status==='work'?'<span class="tag ok">Present</span>':f.status==='absent'?'<span class="tag bad">Absent</span>':isOff(ds)?'<span class="tag" style="background:var(--line2);color:var(--ink)">Holiday</span>':'<span class="tag blue">Leave</span>'}</td>
       <td><button class="btn ghost sm" data-act="dayEdit" data-id="${e.id}" data-d="${ds}">Fix</button></td></tr>`}).join('')
      ||'<tr><td colspan="8" class="muted">Nothing recorded for this month.</td></tr>'}</table>`;
+}
+
+/* ---- Summary (3 Dec 2026): one page for one person and one month — attendance, working hours, payments, leave,
+   their details and the last six months. Everyone's month in one table first; a row opens the person. The money
+   worked out from their rate is shown only to whoever keeps the pay; a member of staff looking at their own page
+   sees what was actually paid to them. ---- */
+let sumEmp=null;
+const sumMoney=()=>can('payroll')||isSuperUser();
+function sumData(e,mk){
+  const p=payFor(e,mk), t=p.t, tds=D(today), days=monthDays(mk);
+  let lateDays=0, breakMin=0, workdays=0, first=null, last=null; const weeks=[0,0,0,0,0,0], cal=[];
+  days.forEach((ds,i)=>{ const f=dayFigures(ds,e.id), off=isOff(ds), future=ds>tds;
+    if(!future&&(!off||f.status==='work')) workdays++;
+    if(f.status==='work'&&f.worked){ if(f.late>0) lateDays++; breakMin+=f.breakMin||0; weeks[Math.floor(i/7)]+=f.worked;
+      if(f.in&&(!first||f.in<first)) first=f.in; if(f.out&&(!last||f.out>last)) last=f.out }
+    cal.push({ds,d:i+1,k:f.status==='absent'?'abs':f.status==='leave'?'lv':f.status==='work'&&f.worked?(f.late>0?'late':'ok'):future?'fut':off?'off':'none',
+      tip:f.status==='work'&&f.worked?`${f.in||''}–${f.out||'…'} · ${hrs(f.worked).toFixed(1)}h${f.late?' · late '+fmtMin(f.late):''}${f.ot?' · OT '+fmtMin(f.ot):''}`:f.status==='absent'?'Absent':f.status==='leave'?'Leave':off?'Closed':future?'':'No record'}) });
+  const who=e.userName||e.name, lvMine=lvList().filter(l=>(l.who===who||l.who===e.name)&&l.status!=='cancelled'&&l.from.slice(0,7)<=mk&&l.to.slice(0,7)>=mk).sort((a,b)=>a.from.localeCompare(b.from));
+  const adv=(S.advances||[]).filter(a=>a.empId===e.id), advOut=adv.filter(a=>!a.recovered).reduce((x,a)=>x+(+a.amount||0),0);
+  const run=(S.payruns||[]).find(r=>r.mk===mk), line=run&&(run.lines||[]).find(l=>l.empId===e.id);
+  return {p,t,lateDays,breakMin,workdays,weeks,cal,first,last,who,lvMine,adv,advOut,run,line,
+    pct:workdays?Math.min(100,Math.round(t.days/Math.max(1,workdays-t.leave)*100)):0, cap:lvAllow(who), used:lvUsed(who,mk)};
+}
+const sumMonths=(mk,n)=>[...Array(n)].map((_,i)=>{ const d=new Date(+mk.slice(0,4),+mk.slice(5,7)-1-i,1); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}` });
+const sumMonthName=(mk,short)=>new Date(mk+'-01T00:00:00').toLocaleDateString('en-GB',{month:short?'short':'long',year:'numeric'});
+const sumMe=()=>S.employees.find(e=>[e.name,e.userName].some(v=>String(v||'').toLowerCase().trim()===String(S.user.name||'').toLowerCase().trim()));
+function summaryTab(mk){
+  const list=S.employees.filter(e=>e&&e.active!==false&&e.name&&!['demo','demo user'].includes(String(e.name).toLowerCase().trim()));
+  const e=sumEmp?list.find(x=>x.id===sumEmp):null, money=sumMoney();
+  if(e) return empSummary(e,mk,true);
+  const rows=list.map(x=>({e:x,d:sumData(x,mk)})), tot=rows.reduce((a,r)=>{ a.days+=r.d.t.days; a.abs+=r.d.t.absent; a.lv+=r.d.t.leave; a.late+=r.d.t.late; a.w+=r.d.t.worked; a.ot+=r.d.t.ot; a.net+=r.d.p.net; a.adv+=r.d.advOut; return a },{days:0,abs:0,lv:0,late:0,w:0,ot:0,net:0,adv:0});
+  return `<div class="row" style="margin-bottom:12px">
+    ${stat('Staff',rows.length,sumMonthName(mk),'b')}
+    ${stat('Hours worked',hrs(tot.w).toFixed(0),`${hrs(tot.ot).toFixed(1)} of it overtime`,'y')}
+    ${stat('Absent days',tot.abs,`${tot.lv} on leave · late ${fmtMin(tot.late)||'0m'} in all`,tot.abs?'r':'g')}
+    ${money?stat('Pay for the month',fmt(tot.net),`advances still out ${fmt(tot.adv)}`,'g'):''}</div>
+   <div class="muted" style="margin-bottom:6px">Everyone's month. Press a name for that person's full page.</div>
+   <table class="es-all"><tr><th>Employee</th><th class="n">Days worked</th><th class="n">Absent</th><th class="n">Leave</th><th class="n">Late</th><th class="n">Hours</th><th class="n">Overtime</th><th class="n">Attendance</th>${money?'<th class="n">Net pay</th><th class="n">Advance out</th>':''}</tr>
+    ${rows.map(({e:x,d})=>`<tr class="rowlink" data-act="sumSel" data-id="${x.id}"><td><b>${escM(x.name)}</b><div class="muted">${escM(x.position||'')} · ${escM(x.code||'')}</div></td>
+      <td class="n">${d.t.days}${d.t.half?`<div class="muted">${d.t.half} half</div>`:''}</td><td class="n">${d.t.absent?`<span class="tag bad">${d.t.absent}</span>`:'—'}</td><td class="n">${d.t.leave||'—'}</td>
+      <td class="n">${d.lateDays?`${d.lateDays} day${d.lateDays===1?'':'s'}<div class="muted">${fmtMin(d.t.late)}</div>`:'—'}</td><td class="n">${hrs(d.t.worked).toFixed(1)}</td><td class="n">${d.t.ot?hrs(d.t.ot).toFixed(1):'—'}</td>
+      <td class="n"><b>${d.pct}%</b></td>${money?`<td class="n"><b>${fmt(d.p.net)}</b>${d.line?'<div class="muted">paid</div>':''}</td><td class="n">${d.advOut?fmt(d.advOut):'—'}</td>`:''}</tr>`).join('')||`<tr><td colspan="10" class="muted">Nobody on the roll yet.</td></tr>`}</table>`;
+}
+function empSummary(e,mk,back){
+  const d=sumData(e,mk), t=d.t, p=d.p, money=sumMoney(), mine=sumMe()===e, mName=sumMonthName(mk);
+  const u=(S.users||[]).find(x=>String(x.name||'').toLowerCase()===String(e.userName||e.name).toLowerCase());
+  const lead=(new Date(mk+'-01T00:00:00').getDay()+6)%7, wkMax=Math.max(1,...d.weeks);
+  const sec=(title,sub,body)=>`<div class="card es-sec"><div class="es-h"><h2>${title}</h2>${sub?`<span class="muted">${sub}</span>`:''}</div>${body}</div>`;
+  const fig=(l,v,s,k)=>`<div class="es-fig ${k||''}"><span>${l}</span><b>${v}</b>${s?`<small>${s}</small>`:''}</div>`;
+  const stTxt={pending:'waiting',approved:'approved',rejected:'turned down'};
+  const hist=sumMonths(mk,6).map(m=>({m,p:payFor(e,m)}));
+  const paidLine=m=>{ const r=(S.payruns||[]).find(x=>x.mk===m), l=r&&(r.lines||[]).find(x=>x.empId===e.id); return l?{net:l.net,date:r.date}:null };
+  const advMonth=d.adv.filter(a=>String(a.date||'').startsWith(mk));
+  return `<div class="es-top">
+     <div class="es-who"><div class="es-av">${escM((String(e.name).trim()[0]||'?').toUpperCase())}</div>
+      <div><h2>${escM(e.name)}</h2><div class="muted">${escM(e.position||'Staff')} · ${escM(e.code||'')}${e.joined?' · joined '+new Date(e.joined+'T00:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}):''}${money?` · paid ${escM(e.basis||'monthly')} at ${fmt(e.rate)}`:''}</div></div></div>
+     <div style="display:flex;gap:6px;flex-wrap:wrap">${back?`<button class="btn ghost" data-act="sumSel" data-id="">← Everyone</button>`:''}
+      <button class="btn ghost" data-act="sumPrint" data-id="${e.id}">🖨 Print</button>${money?`<button class="btn tape" data-act="payslip" data-id="${e.id}">Salary voucher</button>`:''}</div></div>
+   <div class="es-grid">
+   ${sec('Attendance',mName,`<div class="es-figs">
+      ${fig('Days worked',t.days,`of ${d.workdays} working day${d.workdays===1?'':'s'} so far${t.half?' · '+t.half+' half':''}`)}
+      ${fig('Attendance',d.pct+'%','',d.pct>=95?'good':d.pct<80?'bad':'')}
+      ${fig('Absent',t.absent,'',t.absent?'bad':'')}${fig('On leave',t.leave,'')}
+      ${fig('Late',d.lateDays?d.lateDays+' day'+(d.lateDays===1?'':'s'):'never',d.lateDays?fmtMin(t.late)+' in all':'',d.lateDays?'warn':'good')}</div>
+     <div class="es-cal">${['M','T','W','T','F','S','S'].map(x=>`<i class="dow">${x}</i>`).join('')}${'<i class="blank"></i>'.repeat(lead)}${d.cal.map(c=>`<i class="${c.k}" title="${escM(c.ds)}${c.tip?' — '+noteEsc(c.tip):''}">${c.d}</i>`).join('')}</div>
+     <div class="es-key"><span><i class="ok"></i>worked</span><span><i class="late"></i>late</span><span><i class="abs"></i>absent</span><span><i class="lv"></i>leave</span><span><i class="off"></i>closed</span><span><i class="none"></i>no record</span></div>`)}
+   ${sec('Working hours',mName,`<div class="es-figs">
+      ${fig('Hours worked',hrs(t.worked).toFixed(1),t.days?'about '+hrs(t.worked/t.days).toFixed(1)+' a day':'')}
+      ${fig('Regular',hrs(t.reg).toFixed(1),'')}${fig('Overtime',hrs(t.ot).toFixed(1),'',t.ot?'good':'')}
+      ${fig('Breaks',fmtMin(d.breakMin)||'0m',t.over?fmtMin(t.over)+' over the limit':'within the limit',t.over?'warn':'')}
+      ${fig('Earliest in · latest out',(d.first?scAmpm(d.first):'—')+' · '+(d.last?scAmpm(d.last):'—'),'')}</div>
+     <div class="es-weeks">${d.weeks.slice(0,Math.ceil(d.cal.length/7)).map((w,i)=>`<div><b>${w?hrs(w).toFixed(1)+'h':'—'}</b><u style="height:${Math.max(3,Math.round(w/wkMax*100))}%"></u><small>${i*7+1}–${Math.min(d.cal.length,i*7+7)}</small></div>`).join('')}</div>
+     <div class="muted" style="text-align:center;font-size:11.5px">hours each week of the month</div>`)}
+   ${money?sec('Payments',d.line?`paid ${escM(d.run.date)} by ${escM(d.run.by||'the owner')}`:'not paid yet — worked out from the punches',`<table class="es-pay">
+      <tr><td>Basic</td><td class="n">${fmt(p.basic)}</td></tr><tr><td>Overtime · ${hrs(t.ot).toFixed(1)} h</td><td class="n">${fmt(p.otPay)}</td></tr>
+      ${p.fine?`<tr><td>Late fine · ${fmtMin(t.late)}</td><td class="n">− ${fmt(p.fine)}</td></tr>`:''}${p.advance?`<tr><td>Advance to recover</td><td class="n">− ${fmt(p.advance)}</td></tr>`:''}
+      <tr class="tot"><td>Net pay for ${mName}</td><td class="n">${fmt(d.line?d.line.net:p.net)}</td></tr></table>
+      ${sumAdvList(d,advMonth)}`)
+    :mine?sec('Payments','what has been paid to you',`<table class="es-pay">
+      <tr><td>Salary for ${mName}</td><td class="n">${d.line?fmt(d.line.net)+` <span class="muted">· ${escM(d.run.date)}</span>`:'<span class="muted">not paid yet</span>'}</td></tr>
+      <tr><td>Advances taken in ${mName}</td><td class="n">${fmt(advMonth.reduce((a,x)=>a+(+x.amount||0),0))}</td></tr>
+      <tr class="tot"><td>Advance still to come off your pay</td><td class="n">${fmt(d.advOut)}</td></tr></table>${sumAdvList(d,advMonth)}`):''}
+   ${sec('Leave',d.cap?`${Math.max(0,d.cap-d.used)} of ${d.cap} day${d.cap===1?'':'s'} left in ${mName}`:'no monthly limit',
+     d.lvMine.length?d.lvMine.map(l=>`<div class="lv-row"><span class="lv-dot" style="--c:${l.status==='approved'?'#1E8A5A':l.status==='pending'?'#B7791F':'#B42318'}"></span><div><b>${l.from===l.to?lvNice(l.from):lvNice(l.from)+' → '+lvNice(l.to)}</b> · ${escM((LEAVE_TYPES.find(x=>x[0]===l.type)||[0,l.type])[1])}${l.half?' · half day':''}<small>${l.reason?escM(l.reason):''}</small></div><span class="muted">${stTxt[l.status]||escM(l.status)}</span></div>`).join('')
+       :'<div class="muted">No leave this month.</div>')}
+   ${sec(mine?'My details':'Their details',e.detailsAt?'last changed '+escM(e.detailsAt):'',`<div class="es-det">${MY_FIELDS.map(([k,l])=>{ const v=k==='phone'?(e.phone||(u&&u.phone)||''):(e[k]||''); return `<div><span>${l}</span><b>${v?escM(v):'—'}</b></div>` }).join('')}</div>
+     ${money||mine?`<button class="btn ghost sm" data-act="myDetails" data-id="${e.id}" style="margin-top:8px">✎ Change</button>`:''}`)}
+   ${sec('The last six months','',`<table><tr><th>Month</th><th class="n">Days</th><th class="n">Absent</th><th class="n">Leave</th><th class="n">Hours</th><th class="n">Overtime</th><th class="n">Late</th>${money||mine?'<th class="n">Paid</th>':''}</tr>
+     ${hist.map(h=>{ const pl=paidLine(h.m); return `<tr class="${h.m===mk?'es-now':''}"><td>${sumMonthName(h.m,true)}</td><td class="n">${h.p.t.days}</td><td class="n">${h.p.t.absent||'—'}</td><td class="n">${h.p.t.leave||'—'}</td><td class="n">${hrs(h.p.t.worked).toFixed(1)}</td><td class="n">${h.p.t.ot?hrs(h.p.t.ot).toFixed(1):'—'}</td><td class="n">${h.p.t.late?fmtMin(h.p.t.late):'—'}</td>${money||mine?`<td class="n">${pl?fmt(pl.net):money?`<span class="muted">${fmt(h.p.net)} due</span>`:'—'}</td>`:''}</tr>` }).join('')}</table>`)}
+   </div>`;
+}
+function sumAdvList(d,advMonth){
+  const show=d.adv.filter(a=>!a.recovered||advMonth.includes(a)).slice(-8).reverse();
+  return show.length?`<div class="muted" style="margin:10px 0 4px;font-weight:700">Advances</div><table><tr><th>Date</th><th>Why</th><th class="n">Amount</th><th>State</th></tr>
+    ${show.map(a=>`<tr><td>${escM(a.date)}</td><td>${escM(a.note||'—')}</td><td class="n">${fmt(a.amount)}</td><td>${a.recovered?'<span class="tag ok">recovered</span>':'<span class="tag warn">to recover</span>'}</td></tr>`).join('')}</table>`:'';
+}
+/* the same page on paper: A4, from the browser */
+function sumPrint(id){
+  const e=S.employees.find(x=>x.id===id); if(!e) return; const mk=payMonth||D(today).slice(0,7);
+  if(sumMe()!==e&&!sumMoney()&&!isAdminUser()) return toast('You can only print your own summary','warn');
+  const css=[...document.querySelectorAll('style')].map(s=>s.textContent).join('\n');
+  const html=`<!doctype html><html><head><meta charset="utf-8"><title>${escM(e.name)} — ${sumMonthName(mk)}</title><style>${css}
+    html,body{background:#fff!important;filter:none!important;margin:0;padding:10mm;font-size:12px}.es-top .btn,.es-sec .btn{display:none!important}.es-grid{display:block}.es-sec{break-inside:avoid;margin-bottom:8px;box-shadow:none!important;border:1px solid #bbb!important}
+    @page{size:A4;margin:8mm}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}</style></head><body><div style="font-weight:800;font-size:15px;margin-bottom:6px">${escM((CFG.shop&&CFG.shop.name)||'Regal Hardware')} — employee summary · ${sumMonthName(mk)}</div>${empSummary(e,mk,false)}</body></html>`;
+  const fr=document.createElement('iframe'); fr.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0'; document.body.appendChild(fr);
+  const dd=fr.contentDocument; dd.open(); dd.write(html); dd.close();
+  setTimeout(()=>{ try{ fr.contentWindow.focus(); fr.contentWindow.print() }catch(err){ toast('Could not open the print window','warn') } setTimeout(()=>fr.remove(),60000) },400);
 }
 
 /* ---- the pay run ---- */
@@ -11375,17 +11508,17 @@ function payroll(){
   if(isSalesman){
     const me=S.employees.find(e=>String(e.name||'').toLowerCase()===String(S.user.name||'').toLowerCase()
            ||String(e.userName||'').toLowerCase()===String(S.user.name||'').toLowerCase());
-    if(payTab!=='today'&&payTab!=='sheet') payTab='today';
+    if(payTab!=='today'&&payTab!=='sheet'&&payTab!=='sum') payTab='today';
     const st=me?empState(D(today),me.id):'out', f=me?dayFigures(D(today),me.id):{};
     return `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px">
         <h1 style="margin:0;font-size:22px">Attendance · ${S.user.name}</h1>
-        <div class="att-clock">🕒 ${hhmm(nowMin())}</div>
+        ${payTab!=='today'?`<input id="payMonth" type="month" value="${mk}" style="max-width:160px;padding:4px 8px;font-size:13px">`:`<div class="att-clock">🕒 ${hhmm(nowMin())}</div>`}
       </div>
-      <div class="tabs" style="margin-bottom:12px">${[['today','Today Portal'],['sheet','My Month']].map(t=>
+      <div class="tabs" style="margin-bottom:12px">${[['today','Today Portal'],['sheet','My Month'],['sum','My Summary']].map(t=>
         `<button class="${payTab===t[0]?'on':''}" data-act="payTab" data-t="${t[0]}">${t[1]}</button>`).join('')}</div>
       <div id="attBoardWrap">
-        ${payTab==='today'?(me ? salesmanPortalToday(me,st,f) : `<div class="muted" style="padding:30px;text-align:center">No staff profile linked to user account "${S.user.name}". Please ask an administrator to check your staff profile.</div>`):(me?attendPerson(me,mk):'<div class="muted">You are not on the roll yet — ask the owner to add you.</div>')}
+        ${payTab==='today'?(me ? salesmanPortalToday(me,st,f) : `<div class="muted" style="padding:30px;text-align:center">No staff profile linked to user account "${S.user.name}". Please ask an administrator to check your staff profile.</div>`):!me?'<div class="muted">You are not on the roll yet — ask the owner to add you.</div>':payTab==='sum'?empSummary(me,mk,false):attendPerson(me,mk)}
       </div>`;
   }
 
@@ -11399,6 +11532,7 @@ function payroll(){
   const body=({
     today:()=>boardToday(),
     sheet:()=>person?attendPerson(person,mk):attendSheet(mk),
+    sum:()=>summaryTab(mk),
     pay:()=>payrollTab(mk,monthName),
     money:()=>paymentsTab(),
     trends:()=>trendsTab(mk),
@@ -11412,7 +11546,7 @@ function payroll(){
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:10px">
       <h1 style="margin:0;font-size:22px">Attendance & Staff</h1>
       <div style="display:flex;gap:6px;align-items:center">
-        ${(payTab==='pay'||payTab==='sheet')?`<input id="payMonth" type="month" value="${mk}" style="max-width:160px;padding:4px 8px;font-size:13px">`:''}
+        ${(payTab==='pay'||payTab==='sheet'||payTab==='sum')?`<input id="payMonth" type="month" value="${mk}" style="max-width:160px;padding:4px 8px;font-size:13px">`:''}
         ${can('payroll')&&!run&&payTab==='pay'?`<button class="btn tape sm" data-act="payRun">Pay ${monthName}</button>`:''}
       </div>
     </div>
@@ -37569,6 +37703,7 @@ document.addEventListener('click',e=>{
       S.shift.holidays=(S.shift.holidays||[]).filter(h=>!(h.date===gone.date&&h.name===gone.name)); render()},
     payTab:()=>{payTab=a.dataset.t; if(payTab==='day'&&!/^\d{4}-\d{2}-\d{2}$/.test(paySel||''))paySel=D(today); render()},
     paySel:()=>{paySel=+a.dataset.id; payTab='sheet'; render()},
+    sumSel:()=>{sumEmp=+a.dataset.id||null; render(); window.scrollTo(0,0)}, sumPrint:()=>sumPrint(+a.dataset.id),
     payDay:()=>{const n=+a.dataset.d;
       if(n===0)paySel=D(today); else{const dt=new Date(paySel||D(today));dt.setDate(dt.getDate()+n);paySel=D(dt)}
       render()},
