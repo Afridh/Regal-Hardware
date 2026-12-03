@@ -45,7 +45,7 @@ const set = await pg.evaluate(() => { const S = window.eval('S'), D = window.eva
   return { one: !!document.querySelector('nav [data-view="acctdesk"]') && !document.querySelector('nav [data-view="acbills"]') && !document.querySelector('nav [data-view="acchq"]'), name: c.name, sup: sup.name, view: S.view,
     tiles: [...document.querySelectorAll('.ac-tile span')].map(x => x.textContent), today: t, tom: day(1) } });
 ok(set.one && set.view === 'acctdesk', 'one row on the side menu: Accounts desk');
-ok(['Credit bills to attach', 'Supplier payment requests', 'Cheques to pass', 'Cheques to deposit', 'Customer outstanding', 'Payments received today'].every(x => set.tiles.includes(x)), 'on it, each apart: credit bills, supplier requests, cheques to pass, cheques to deposit, outstanding, payments', set.tiles.length + ' parts');
+ok(['Credit bills to attach', 'Supplier payment requests', 'Cheques to pass', 'Cheques to deposit', 'Customer outstanding', 'Payment receipts to attach'].every(x => set.tiles.includes(x)), 'on it, each apart: credit bills, supplier requests, cheques to pass, cheques to deposit, outstanding, payments', set.tiles.length + ' parts');
 
 // credit bills
 let t = await main();
@@ -90,7 +90,16 @@ ok(r.join() === 'TIN-0,TIN-1' && /Deposit it/.test(t) && /cheques dated today or
 await pg.click('[data-act="acDay"][data-k="chqin"][data-v="tom"]'); await wait(200); r = await rows(); ok(r.join() === 'TIN-2', 'and by date too', r.join());
 await shot('acctdesk-chqin');
 t = await tab('owing'); ok(t.includes(set.name) && /Take payment/.test(t), 'outstanding: who owes, with Take payment and Remind');
-t = await tab('paid'); ok(/RCT-TESTA[\s\S]*2,500\.00/.test(t), 'payments received: today\'s receipt');
+t = await tab('paid'); ok(/RCT-TESTA[\s\S]*2,500\.00/.test(t) && /Mark attached/.test(t), 'customer payments: today\'s receipt waits to be attached to the manual receipt');
+const r0 = await pg.evaluate(() => window.eval('acRcptWait')().length);
+await pg.click('[data-act="acRcpt"][data-no="RCT-TESTA"]'); await wait(300);
+const rc = await pg.evaluate(() => { const S = window.eval('S'), pv = S.payments.find(x => x.no === 'RCT-TESTA'); return { att: pv.attached, left: window.eval('acRcptWait')().length, shown: /RCT-TESTA/.test(document.querySelector('main').innerText), trail: JSON.stringify((S.trail || []).slice(0, 2)) } });
+ok(rc.att && rc.att.by === 'Afridh' && rc.left === r0 - 1 && !rc.shown && /RCT-TESTA attached to the manual receipt/.test(rc.trail), '"Mark attached" ticks the receipt off, with who and when, and on the trail', JSON.stringify(rc.att));
+await pg.click('[data-act="acPaidShow"][data-t="done"]'); await wait(200); t = await main();
+ok(/RCT-TESTA/.test(t) && /undo/.test(t), 'it is under Attached, and the tick can be taken off');
+await pg.click('[data-act="acRcptUndo"][data-no="RCT-TESTA"]'); await wait(200);
+ok(await pg.evaluate(() => !window.eval('S').payments.find(x => x.no === 'RCT-TESTA').attached), 'undo puts it back on the list');
+await shot('acctdesk-receipts');
 
 // the figures are the admins'; the accounts desk asks each time
 const lock = await pg.evaluate(() => { const S = window.eval('S'); window._boss = S.user;
@@ -111,10 +120,10 @@ const need = await pg.evaluate(() => { const S = window.eval('S'); S.view = 'acc
   S.notif.unshift({ id: 'ntest', kind: 'money', text: 'Credit bill X', view: 'acctdesk', forDesk: true }); const mine = window.eval('notifMine')(S.notif[0]);
   S.view = 'actions'; window.eval('render')(); const inbox = document.querySelector('main').innerText;
   S.user = window._boss; const boss = window.eval('notifMine')(S.notif[0]), bossBadge = (() => { window.eval('render')(); return !!document.querySelector('nav [data-view="acctdesk"] .nbadge') })();
-  return { n: n.n, parts: [n.bills.length, n.req.length, n.dep.length, n.pass.length], badge, first: first && first.text, forUser: first && first.forUser, added, mine, boss, bossBadge, inbox } });
+  return { n: n.n, parts: [n.bills.length, n.rcp.length, n.req.length, n.dep.length, n.pass.length], badge, first: first && first.text, forUser: first && first.forUser, added, mine, boss, bossBadge, inbox } });
 ok(need.n > 0 && String(need.n) === need.badge.trim(), 'the menu row carries the number of things waiting', need.badge + ' = ' + need.parts.join('+'));
-ok(/Accounts desk: .*credit bill.*supplier payment request.*to deposit.*to pass/.test(need.first || '') && need.forUser === 'Saroos' && need.added === 1, 'the bell tells them once, not again until something more comes', need.first);
-ok(/credit bill.*to attach/i.test(need.inbox) && /cheques? to deposit/i.test(need.inbox) && /to pass/i.test(need.inbox) && /supplier payment request/i.test(need.inbox), 'the Action Centre lists each kind, with a button to it');
+ok(/Accounts desk: .*credit bill.*payment receipt.*supplier payment request.*to deposit.*to pass/.test(need.first || '') && need.forUser === 'Saroos' && need.added === 1, 'the bell tells them once, not again until something more comes', need.first);
+ok(/credit bill.*to attach/i.test(need.inbox) && /payment receipts? to attach/i.test(need.inbox) && /cheques? to deposit/i.test(need.inbox) && /to pass/i.test(need.inbox) && /supplier payment request/i.test(need.inbox), 'the Action Centre lists each kind, with a button to it');
 ok(need.mine === true && need.boss === false && !need.bossBadge, 'a new credit bill rings for the accounts desk, not for everyone');
 await pg.evaluate(() => { const S = window.eval('S'); S.user = { name: 'Saroos', role: 'Accounts' }; S.view = 'acctdesk'; window.eval('acTab="owing"'); window.eval('render')() }); await shot('acctdesk-locked');
 await pg.click('[data-act="figAsk"]'); await wait(300);
