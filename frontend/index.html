@@ -3328,6 +3328,7 @@ tr.es-now td{font-weight:700;background:rgba(240,168,30,.12)}
 .ac-tile span{font-size:12px;color:var(--steel);font-weight:600}.ac-tile b{font-size:22px;line-height:1.2}.ac-tile small{font-size:12px;color:var(--steel)}
 .ac-tile.on{border-color:var(--ink);box-shadow:inset 0 -3px 0 var(--ink)}.ac-tile.bad b{color:var(--rust,#B3261E)}
 .ac-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.ac-tbl tr.cl-cust td{background:var(--chip,rgba(0,0,0,.045))}
 .ac-tbl tr.ac-wait td:first-child{box-shadow:inset 3px 0 0 var(--chip-yellow,#e0a100)}
 .cc-num{color:var(--rust,#B3261E)!important;font-weight:700;letter-spacing:0!important}
 .ac-h{margin:0 0 10px;font-size:17px}.ac-h .muted{font-size:12.5px;font-weight:400}
@@ -6039,7 +6040,8 @@ const S = {
  pos:{lines:[],customer:null,salesman:null,billDisc:0,sel:-1,entry:null,lastBill:'r80'}, heldBills:[], trail:[], roles:[],
  partyNotes:[],                                    // notes against a customer or a supplier, and the money still to sort out
  social:{posts:[]},                                // what goes out on the Page, on Instagram and on WhatsApp
- payReqs:[]                                        // suppliers asking to be paid
+ payReqs:[],                                       // suppliers asking to be paid
+ collections:[]                                    // unpaid bills handed to someone to collect on
 };
 /* ---- the bill number ----
    Figures alone, the way the counter has always read them: the cashier's own number in front of a
@@ -11843,7 +11845,7 @@ function webTheme(){ const t=S.web.theme=S.web.theme&&typeof S.web.theme==='obje
    print jobs — is cleared by POST /api/books/regal/fresh-start. Every earlier revision of the books stays in
    the server's history, so the owner can still roll back. */
 const FRESH_CLEAR=['sales','purchases','payments','expenses','damages','movements','journal','cheques','docs','orders','prns','stocktakes','counts','serials','jobs','notices',
-  'payruns','advances','vouchers','transfers','notif','approvals','messages','trail','audit','issues','leaves','calls','feedback','payReqs','phoneCounts','phoneDamages','heldBills','partyNotes',
+  'payruns','advances','vouchers','transfers','notif','approvals','messages','trail','audit','issues','leaves','calls','feedback','payReqs','phoneCounts','phoneDamages','collections','heldBills','partyNotes',
   'petty','plans','hires','hireItems','deliveries','dayends','cashups','trades','tradePays','tenders','circle','supStockLog','employees'];
 function clearShopData(){
   try{ window._allowWipeOnce=Date.now() }catch(e){}
@@ -27392,6 +27394,164 @@ function ptBills(t,id,rows,payAct,payWord){
    <div class="pt-payb no-invert"><span>${tk.length?`${tk.length} bill${tk.length===1?'':'s'} ticked`:'Nothing ticked — the payment goes to the oldest first'}</span>${tk.length?`<b>${fmt(sum)}</b>`:''}
     <button class="pt-pay" data-act="${payAct}" data-id="${id}">${payWord} <kbd>F7</kbd></button></div></div>`;
 }
+/* ===== Bills sent for collection (3 Dec 2026, the owner) =====
+   Unpaid bills are handed to someone who goes out to collect on them. Each hand-over is a sheet (S.collections):
+   who took it, when, and the bills with what each was owing that day. The sheet prints as a summary to carry.
+   Nothing is posted when a sheet is made — the customer still owes. When the money comes in it is taken from the
+   sheet as any payment (the bills already ticked), and what a bill has come down by since it went out is what the
+   sheet shows as received. A bill that comes back unpaid is brought back; it can then go on another sheet. */
+const colls=()=>{ if(!Array.isArray(S.collections)) S.collections=[]; return S.collections };
+function collLine(l){
+  const s=S.sales.find(x=>x.no===l.no), bal=s&&!s.cancelled?Math.max(0,+s.balance||0):0;
+  if(l.back) return {s,got:+l.back.got||0,out:0,state:'back'};
+  const got=Math.max(0,+(l.amt-bal).toFixed(2)), out=+Math.min(bal,l.amt).toFixed(2);
+  return {s,got,out,state:out<=0.005?'paid':got>0.005?'part':'out'};
+}
+function collSum(k){
+  const ls=k.lines.map(l=>({l,...collLine(l)}));
+  const sent=ls.reduce((a,x)=>a+x.l.amt,0), got=ls.reduce((a,x)=>a+x.got,0), out=ls.reduce((a,x)=>a+x.out,0);
+  return {ls,sent,got,out,open:out>0.005,custs:[...new Set(k.lines.map(l=>l.cid))],nOut:ls.filter(x=>x.out>0.005).length};
+}
+/* the sheet a bill is out on now, if any */
+function collOf(no){ for(const k of colls()){ const l=k.lines.find(x=>x.no===no&&!x.back); if(l&&collLine(l).out>0.005) return k } return null }
+const collOpen=()=>colls().filter(k=>collSum(k).open);
+const collOfCust=(cid)=>colls().filter(k=>k.lines.some(l=>l.cid===cid));
+const collNextNo=()=>'COL-'+String(colls().reduce((m,k)=>Math.max(m,+(String(k.no).split('-')[1])||0),0)+1).padStart(4,'0');
+const collWho=()=>[...new Set(colls().map(k=>k.to).concat((S.employees||[]).filter(e=>e&&e.active!==false).map(e=>e.name)).filter(Boolean))];
+function collMake(nos,to,note){
+  const lines=nos.map(no=>S.sales.find(s=>s.no===no)).filter(s=>s&&!s.cancelled&&+s.balance>0.005&&!collOf(s.no)).map(s=>({no:s.no,cid:s.customerId,date:s.date,total:+s.total,amt:+(+s.balance).toFixed(2)}));
+  if(!lines.length) throw new Error('None of those bills is still unpaid and free to send');
+  const k={no:collNextNo(),date:D(today),at:apStamp(),by:S.user.name,to:String(to||'').trim(),note:String(note||'').trim(),lines};
+  colls().push(k);
+  try{ logTrail('money',`${k.no}: ${lines.length} bill${lines.length===1?'':'s'} sent for collection with ${k.to} — ${fmt(lines.reduce((a,l)=>a+l.amt,0))}`) }catch(e){}
+  persist(true); return k;
+}
+function collBack(no,billNo,why){
+  const k=colls().find(x=>x.no===no); if(!k) return;
+  k.lines.forEach(l=>{ if(l.back||(billNo&&l.no!==billNo)) return; const x=collLine(l); if(x.out<=0.005) return; l.back={at:apStamp(),by:S.user.name,why:String(why||''),got:x.got} });
+  if(!billNo) k.closed={at:apStamp(),by:S.user.name};
+  persist(true);
+}
+/* choose the bills and who takes them */
+function collNewModal(o){
+  o=o||{};
+  let sel=new Set((o.nos||[]).filter(n=>!collOf(n))), q='', only=o.cid||0, to=o.to||'', note='';
+  const m=modal(`<div style="min-width:min(880px,92vw)"><h2 style="margin:0 0 4px">Send bills for collection</h2>
+    <div class="muted" style="margin-bottom:10px">Tick the unpaid bills that are going out, and say who is taking them. The sheet prints to go with them. The customers still owe until the money is taken.</div>
+    <div class="grid2"><div class="f"><label>Given to — who is collecting</label><input id="clTo" list="clWho" autocomplete="off" placeholder="e.g. the name of the collector"><datalist id="clWho">${collWho().map(n=>`<option value="${noteEsc(n)}">`).join('')}</datalist></div>
+     <div class="f"><label>Note</label><input id="clNote" autocomplete="off" placeholder="optional — the area, the vehicle…"></div></div>
+    <div id="clBody"></div></div>`);
+  m.classList.add('wide');
+  const g=(s)=>m.querySelector(s); g('#clTo').value=to;
+  const pool=()=>S.sales.filter(s=>s.customerId!==1&&!s.cancelled&&+s.balance>0.005&&!s.docKind&&C(s.customerId));
+  const draw=(focus)=>{
+    const ql=q.trim().toLowerCase(), all=pool();
+    const hit=all.filter(s=>{ if(only&&s.customerId!==only) return false; if(!ql) return true; const c=C(s.customerId); return [c.name,c.code,c.phone,c.address,c.cat,s.no].some(v=>String(v||'').toLowerCase().includes(ql)) });
+    const by=new Map(); hit.forEach(s=>{ if(!by.has(s.customerId)) by.set(s.customerId,[]); by.get(s.customerId).push(s) });
+    const groups=[...by.entries()].map(([cid,list])=>({c:C(cid),list:list.sort((a,b)=>a.date.localeCompare(b.date)||a.no.localeCompare(b.no))})).sort((a,b)=>a.c.name.localeCompare(b.c.name));
+    let shown=0; const cut=[]; for(const gr of groups){ if(shown>=250) break; cut.push(gr); shown+=gr.list.length }
+    const picked=all.filter(s=>sel.has(s.no)), psum=picked.reduce((a,s)=>a+ +s.balance,0);
+    g('#clBody').innerHTML=`<div class="ac-bar" style="margin:6px 0 8px"><input id="clQ" placeholder="Find a customer, an area, a bill number…" value="${noteEsc(q)}" autocomplete="off" style="max-width:320px">
+      ${only?`<span class="tag blue">only ${noteEsc(C(only).name)} <a href="#" id="clAll" title="Show every customer">✕ show everyone</a></span>`:''}
+      <span class="muted" style="margin-left:auto">${hit.length} unpaid bill${hit.length===1?'':'s'} · ${groups.length} customer${groups.length===1?'':'s'}</span></div>
+     <div style="max-height:46vh;overflow:auto;border:1px solid var(--line);border-radius:10px"><table class="tbl ac-tbl" style="margin:0"><tr><th style="width:34px"></th><th>Bill</th><th>Date</th><th>Days</th><th class="n">Bill total</th><th class="n">Outstanding</th><th></th></tr>
+      ${cut.map(gr=>{ const free=gr.list.filter(s=>!collOf(s.no)), allOn=free.length&&free.every(s=>sel.has(s.no));
+        return `<tr class="cl-cust"><td><input type="checkbox" data-clc="${gr.c.id}" ${allOn?'checked':''} ${free.length?'':'disabled'} style="width:auto" title="All of this customer's bills"></td>
+          <td colspan="4"><b>${noteEsc(gr.c.name)}</b> <span class="muted">${noteEsc([gr.c.address,gr.c.phone].filter(Boolean).join(' · '))}</span></td><td class="n"><b>${fmt(gr.list.reduce((a,s)=>a+ +s.balance,0))}</b></td><td></td></tr>`
+         +gr.list.map(s=>{ const k=collOf(s.no), d=daysAgo(s.date);
+          return `<tr class="${sel.has(s.no)?'on':''}"><td><input type="checkbox" data-clb="${noteEsc(s.no)}" ${sel.has(s.no)?'checked':''} ${k?'disabled':''} style="width:auto"></td>
+           <td>${noteEsc(s.no)}</td><td>${s.date}</td><td><span class="tag ${d>60?'bad':d>30?'warn':'ok'}">${d}d</span></td><td class="n">${fmt(s.total)}</td><td class="n"><b>${fmt(s.balance)}</b></td>
+           <td>${k?`<span class="tag warn">out on ${noteEsc(k.no)}${k.to?' · '+noteEsc(k.to):''}</span>`:''}</td></tr>` }).join('') }).join('')
+        ||'<tr><td colspan="7" class="muted" style="padding:14px">No unpaid bill matches.</td></tr>'}</table></div>
+     ${shown<hit.length?`<div class="muted" style="margin-top:4px">Showing the first ${shown} of ${hit.length} bills — use the search to find the rest. What is ticked stays ticked.</div>`:''}
+     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap">
+      <div><b id="clN">${picked.length}</b> bill${picked.length===1?'':'s'} ticked · <b>${fmt(psum)}</b> · ${new Set(picked.map(s=>s.customerId)).size} customer${new Set(picked.map(s=>s.customerId)).size===1?'':'s'}</div>
+      <div style="display:flex;gap:8px"><button class="btn ghost" data-act="closeModal">Cancel</button><button class="btn tape" id="clOk" ${picked.length?'':'disabled'}>Send for collection · print the sheet</button></div></div>`;
+    g('#clQ').oninput=e=>{ q=e.target.value; draw(()=>{ const n=g('#clQ'); n.focus(); n.setSelectionRange(n.value.length,n.value.length) }) };
+    if(g('#clAll')) g('#clAll').onclick=e=>{ e.preventDefault(); only=0; draw() };
+    m.querySelectorAll('[data-clb]').forEach(cb=>cb.onchange=()=>{ cb.checked?sel.add(cb.dataset.clb):sel.delete(cb.dataset.clb); draw() });
+    m.querySelectorAll('[data-clc]').forEach(cb=>cb.onchange=()=>{ const gr=groups.find(x=>x.c.id===+cb.dataset.clc); gr.list.forEach(s=>{ if(collOf(s.no)) return; cb.checked?sel.add(s.no):sel.delete(s.no) }); draw() });
+    g('#clOk').onclick=()=>{
+      const who=g('#clTo').value.trim(); if(!who){ toast('Say who is taking the bills','warn'); return g('#clTo').focus() }
+      let k; try{ k=collMake([...sel],who,g('#clNote').value) }catch(e){ return toast(e.message,'warn') }
+      m.remove(); render(); toast(`${k.no}: ${k.lines.length} bill${k.lines.length===1?'':'s'} sent for collection with ${k.to}`,'ok'); collSheet(k.no); collModal(k.no);
+    };
+    if(focus) focus();
+  };
+  draw();
+}
+/* one sheet: what went, what has come in, and taking the money */
+function collModal(no){
+  const k=colls().find(x=>x.no===no); if(!k) return;
+  document.querySelectorAll('.modal.coll-win').forEach(x=>x.remove());
+  const x=collSum(k), d=daysAgo(k.date);
+  const groups=x.custs.map(cid=>({c:C(cid)||{id:cid,name:'Customer'},ls:x.ls.filter(y=>y.l.cid===cid)})).sort((a,b)=>String(a.c.name).localeCompare(String(b.c.name)));
+  const tag=(y)=>y.state==='paid'?'<span class="tag ok">received</span>':y.state==='part'?'<span class="tag warn">part received</span>':y.state==='back'?`<span class="tag" title="${noteEsc((y.l.back.why||'')+' · '+y.l.back.by+' '+y.l.back.at)}">brought back unpaid</span>`:'<span class="tag blue">out</span>';
+  const m=modal(`<div style="min-width:min(900px,92vw)">
+    <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:flex-start">
+     <div><h2 style="margin:0">${noteEsc(k.no)} — bills sent for collection</h2>
+      <div class="muted">Given to <b>${noteEsc(k.to||'—')}</b> on ${noteEsc(k.date)}${d>0?` · ${d} day${d===1?'':'s'} ago`:''} · made by ${noteEsc(k.by||'')}${k.note?' · '+noteEsc(k.note):''}</div></div>
+     <span class="tag ${x.open?'warn':'ok'}" style="font-size:13px">${x.open?`${x.nOut} bill${x.nOut===1?'':'s'} still out`:k.closed?'closed':'all settled'}</span></div>
+    <div class="ac-tiles" style="margin:12px 0"><div class="ac-tile" style="cursor:default"><span>Sent</span><b>${fmt(x.sent)}</b><small>${k.lines.length} bill${k.lines.length===1?'':'s'} · ${x.custs.length} customer${x.custs.length===1?'':'s'}</small></div>
+     <div class="ac-tile" style="cursor:default"><span>Received so far</span><b id="cvGot">${fmt(x.got)}</b><small>${x.sent>0?Math.round(x.got/x.sent*100):0}% of what went</small></div>
+     <div class="ac-tile ${x.open?'bad':''}" style="cursor:default"><span>Still out</span><b id="cvOut">${fmt(x.out)}</b><small>${x.open?'not yet received':'nothing left out'}</small></div></div>
+    <div style="max-height:48vh;overflow:auto;border:1px solid var(--line);border-radius:10px"><table class="tbl ac-tbl" style="margin:0"><tr><th>Bill</th><th>Bill date</th><th class="n">Sent</th><th class="n">Received</th><th class="n">Still out</th><th></th><th></th></tr>
+     ${groups.map(gr=>{ const out=gr.ls.reduce((a,y)=>a+y.out,0);
+       return `<tr class="cl-cust"><td colspan="2"><a href="#" data-act="collCust" data-id="${gr.c.id}"><b>${noteEsc(gr.c.name)}</b></a> <span class="muted">${noteEsc(gr.c.phone||'')}</span></td>
+         <td class="n"><b>${fmt(gr.ls.reduce((a,y)=>a+y.l.amt,0))}</b></td><td class="n"><b>${fmt(gr.ls.reduce((a,y)=>a+y.got,0))}</b></td><td class="n"><b>${fmt(out)}</b></td><td></td>
+         <td style="text-align:right;white-space:nowrap">${out>0.005?`<button class="btn tape sm" data-act="collPay" data-no="${noteEsc(k.no)}" data-id="${gr.c.id}">Take payment</button>`:''}</td></tr>`
+        +gr.ls.map(y=>`<tr><td><a href="#" data-act="invoice" data-no="${noteEsc(y.l.no)}">${noteEsc(y.l.no)}</a></td><td>${noteEsc(y.l.date||'')}</td><td class="n">${fmt(y.l.amt)}</td><td class="n">${y.got>0.005?fmt(y.got):'—'}</td><td class="n">${y.out>0.005?`<b class="rust">${fmt(y.out)}</b>`:'—'}</td>
+          <td>${tag(y)}</td><td style="text-align:right">${y.out>0.005?`<button class="btn ghost sm" data-act="collBack" data-no="${noteEsc(k.no)}" data-bill="${noteEsc(y.l.no)}" title="The bill came back without the money">Bring back</button>`:''}</td></tr>`).join('') }).join('')}</table></div>
+    <div style="display:flex;justify-content:space-between;gap:8px;margin-top:12px;flex-wrap:wrap">
+     <div style="display:flex;gap:8px">${x.open?`<button class="btn ghost" data-act="collClose" data-no="${noteEsc(k.no)}" title="Every bill still out comes back unpaid">Close the sheet</button>`:''}</div>
+     <div style="display:flex;gap:8px"><button class="btn ghost" data-act="closeModal">Close</button><button class="btn tape" data-act="collPrint" data-no="${noteEsc(k.no)}">Print the sheet</button></div></div></div>`);
+  m.classList.add('wide','coll-win');
+}
+/* the printed summary that goes with the bills */
+function collSheetHtml(no){
+  const k=colls().find(x=>x.no===no); if(!k) return '';
+  const x=collSum(k), any=x.got>0.005||x.ls.some(y=>y.state==='back');
+  const groups=x.custs.map(cid=>({c:C(cid)||{name:'Customer'},ls:x.ls.filter(y=>y.l.cid===cid)})).sort((a,b)=>String(a.c.address||'').localeCompare(String(b.c.address||''))||String(a.c.name).localeCompare(String(b.c.name)));
+  let i=0;
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${noteEsc(k.no)} — bills sent for collection</title><style>
+   body{font:13px/1.4 Arial,sans-serif;margin:18px;color:#111}h1{font-size:18px;margin:0}.m{color:#444;font-size:12.5px;margin:3px 0 12px}
+   table{width:100%;border-collapse:collapse}th,td{border:1px solid #999;padding:5px 7px;vertical-align:top;text-align:left}th{background:#eee;font-size:11.5px}
+   td.n,th.n{text-align:right;white-space:nowrap}.box{width:84px}.cu td{background:#f6f6f6;font-weight:700}.tot td{font-weight:700;background:#eee;font-size:14px}
+   .sig{display:flex;gap:30px;margin-top:46px}.sig div{flex:1;border-top:1px solid #333;padding-top:4px;font-size:12px;text-align:center}small{color:#444;font-weight:400}
+   @media print{button{display:none}}</style></head><body>
+   <button onclick="print()" style="float:right;padding:6px 14px">Print</button>
+   <h1>${noteEsc(CFG.shop.name)} — bills sent for collection</h1>
+   <div class="m"><b>${noteEsc(k.no)}</b> · ${noteEsc(k.date)} · given to <b>${noteEsc(k.to||'________________')}</b> · ${k.lines.length} bill${k.lines.length===1?'':'s'} · ${x.custs.length} customer${x.custs.length===1?'':'s'} · <b>${fmt(x.sent)}</b>${k.note?' · '+noteEsc(k.note):''}${any?` · printed ${D(today)}`:''}</div>
+   <table><tr><th>#</th><th>Bill</th><th>Bill date</th><th class="n">Days</th><th class="n">Bill total</th><th class="n">To collect</th>${any?'<th class="n">Received</th><th class="n">Still out</th>':''}<th class="box">Collected</th><th class="box">Cash / cheque no</th></tr>
+   ${groups.map(gr=>`<tr class="cu"><td colspan="5">${noteEsc(gr.c.name)} <small>${noteEsc([gr.c.address,gr.c.phone].filter(Boolean).join(' · '))}</small></td><td class="n">${fmt(gr.ls.reduce((a,y)=>a+y.l.amt,0))}</td>${any?`<td class="n">${fmt(gr.ls.reduce((a,y)=>a+y.got,0))}</td><td class="n">${fmt(gr.ls.reduce((a,y)=>a+y.out,0))}</td>`:''}<td></td><td></td></tr>`
+     +gr.ls.map(y=>`<tr><td>${++i}</td><td>${noteEsc(y.l.no)}${y.state==='back'?' <small>(brought back)</small>':''}</td><td>${noteEsc(y.l.date||'')}</td><td class="n">${y.l.date?Math.max(0,Math.round((new Date(k.date)-new Date(y.l.date))/864e5)):''}</td><td class="n">${fmt(y.l.total)}</td><td class="n">${fmt(y.l.amt)}</td>${any?`<td class="n">${y.got>0.005?fmt(y.got):''}</td><td class="n">${y.out>0.005?fmt(y.out):''}</td>`:''}<td></td><td></td></tr>`).join('')).join('')}
+   <tr class="tot"><td colspan="5">Total</td><td class="n">${fmt(x.sent)}</td>${any?`<td class="n">${fmt(x.got)}</td><td class="n">${fmt(x.out)}</td>`:''}<td></td><td></td></tr></table>
+   <div class="sig"><div>Handed over by${k.by?' — '+noteEsc(k.by):''}</div><div>Taken by${k.to?' — '+noteEsc(k.to):''}</div><div>Money and bills checked back by</div></div></body></html>`;
+}
+function collSheet(no){
+  const h=collSheetHtml(no); if(!h) return;
+  const w=window.open('','_blank'); if(!w) return toast('Allow pop-ups to print the collection sheet — or open it again and press Print the sheet','warn');
+  w.document.write(h); w.document.close();
+}
+/* on a customer's page: what is out now, and every sheet their bills have been on */
+function custCollCard(c){
+  const open=collOfCust(c.id).map(k=>({k,ls:collSum(k).ls.filter(y=>y.l.cid===c.id&&y.out>0.005)})).filter(x=>x.ls.length);
+  if(!open.length) return '';
+  return `<div class="card note" style="margin-bottom:10px;border-left-color:var(--chip-yellow)">${open.map(({k,ls})=>`<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;padding:2px 0">
+     <div><b>${ls.length} bill${ls.length===1?'':'s'} out for collection — ${fmt(ls.reduce((a,y)=>a+y.out,0))}</b><div class="muted">${noteEsc(k.no)} · with ${noteEsc(k.to||'—')} since ${noteEsc(k.date)} · ${ls.map(y=>noteEsc(y.l.no)).join(', ')}</div></div>
+     <div style="display:flex;gap:6px"><button class="btn tape sm" data-act="collPay" data-no="${noteEsc(k.no)}" data-id="${c.id}">Take payment</button><button class="btn ghost sm" data-act="collOpen" data-no="${noteEsc(k.no)}">Open the sheet</button></div></div>`).join('')}</div>`;
+}
+function custColls(c){
+  const list=collOfCust(c.id).slice().reverse().map(k=>{ const ls=collSum(k).ls.filter(y=>y.l.cid===c.id); return {k,ls,sent:ls.reduce((a,y)=>a+y.l.amt,0),got:ls.reduce((a,y)=>a+y.got,0),out:ls.reduce((a,y)=>a+y.out,0)} });
+  const T=(f)=>list.reduce((a,x)=>a+x[f],0);
+  return `<div class="chips" style="margin-bottom:8px"><span class="tag blue">sent ${fmt(T('sent'))}</span> <span class="tag ok">received ${fmt(T('got'))}</span> ${T('out')>0.005?`<span class="tag warn">still out ${fmt(T('out'))}</span>`:''}
+    <span style="margin-left:auto"><button class="btn ghost sm" data-act="collSend" data-id="${c.id}">Send bills for collection</button></span></div>
+   <table class="cu-tbl"><tr><th>Sheet</th><th>Sent on</th><th>Given to</th><th>Bills</th><th class="n">Sent</th><th class="n">Received</th><th class="n">Still out</th><th></th><th></th></tr>
+   ${list.map(({k,ls,sent,got,out})=>`<tr><td><b>${noteEsc(k.no)}</b></td><td>${noteEsc(k.date)}<div class="muted">${agoTxt(k.date)}</div></td><td>${noteEsc(k.to||'—')}</td>
+     <td class="muted">${ls.map(y=>noteEsc(y.l.no)+(y.state==='back'?' (back)':'')).join(', ')}</td><td class="n">${fmt(sent)}</td><td class="n">${got>0.005?fmt(got):'—'}</td><td class="n">${out>0.005?`<b class="rust">${fmt(out)}</b>`:'—'}</td>
+     <td>${out>0.005?'<span class="tag warn">out</span>':ls.every(y=>y.state==='back')?'<span class="tag">brought back</span>':'<span class="tag ok">settled</span>'}</td>
+     <td><div class="rowacts"><button class="btn ghost sm" data-act="collOpen" data-no="${noteEsc(k.no)}">Open</button></div></td></tr>`).join('')||'<tr><td colspan="9" class="muted">None of their bills has been sent for collection.</td></tr>'}</table>`;
+}
 function custList(){
   let list=S.customers.filter(c=>c.id!==1&&(custFilter==='inactive'?c.active===false:c.active!==false)&&custMatch(c,custQ));
   const bal=c=>partyBal('C',c.id);
@@ -27454,8 +27614,8 @@ function customerPanel(c){
   const used=c.limit>0?Math.min(100,Math.round(owed/c.limit*100)):0;
   const webOrders=S.web.orders.filter(o=>o.cid===c.id);
   const notices=S.notices.filter(n=>n.kind==='customer'&&n.cid===c.id&&n.status==='open');
-  const tabs=[['overview','Overview'],['bills','Bills',inv.length],['sites','Sites',(c.sites||[]).filter(x=>x.active!==false).length],['payments','Payments',rc.length],['notes','Notes',partyNoteList('C',c.id).length],['statement','Statement'],['details','Details']];
-  const billRows=open.slice().sort((a,b)=>a.date.localeCompare(b.date)||a.no.localeCompare(b.no)).map(s=>({no:s.no,link:`<a href="#" data-act="invoice" data-no="${s.no}">${s.no}</a>`,date:s.date,age:daysAgo(s.date),amt:+s.balance,of:s.paid?s.total:0}));
+  const tabs=[['overview','Overview'],['bills','Bills',inv.length],['sites','Sites',(c.sites||[]).filter(x=>x.active!==false).length],['payments','Payments',rc.length],['colls','Collections',collOfCust(c.id).length],['notes','Notes',partyNoteList('C',c.id).length],['statement','Statement'],['details','Details']];
+  const billRows=open.slice().sort((a,b)=>a.date.localeCompare(b.date)||a.no.localeCompare(b.no)).map(s=>({no:s.no,link:`<a href="#" data-act="invoice" data-no="${s.no}">${s.no}</a>`,date:s.date,age:daysAgo(s.date),amt:+s.balance,of:s.paid?s.total:0,sub:(k=>k?`out for collection · ${noteEsc(k.no)}${k.to?' · '+noteEsc(k.to):''}`:'')(collOf(s.no))}));
   return `<div class="pt-top ${c.portal?'haspage':''}">${avatarOf(c,true)}
     <div class="pt-who" style="min-width:0"><h2>${c.name} <span class="pt-code">${c.code}</span>${custListed(c)?` <span class="lst-tag ${c.list}" title="${noteEsc(c.listWhy||'')}">${listName(c)}</span>`:''}</h2>
      <div class="pt-m">${c.phone?`<a href="tel:${c.phone}">📞 ${c.phone}</a>`:'<span class="tag warn">no mobile</span>'}${c.phone2?` · <a href="tel:${c.phone2}">📞 ${c.phone2}</a>${c.phone2Sms?' <span class="tag">texts to both</span>':''}`:''}${c.address?' · '+c.address:''}</div>
@@ -27465,6 +27625,7 @@ function customerPanel(c){
     ${ptBtn('custPay','Take a payment',{main:1,key:'F7',attrs:`data-id="${c.id}"`})}
     ${ptBtn('custBill','New bill',{key:'F6',attrs:`data-id="${c.id}"`})}
     ${ptBtn('stmtPrint','Statement',{key:'F8',attrs:`data-id="${c.id}"`})}
+    ${ptBtn('collSend','Send for collection',{ic:'stmtPrint',off:!open.some(s=>!collOf(s.no)),attrs:`data-id="${c.id}"`,title:'Hand unpaid bills to someone to collect on — the ticked ones, or choose'})}
     ${ptBtn('stmtSms','Text it',{off:!c.phone,attrs:`data-id="${c.id}"`})}
     ${ptBtn('recRemind','Remind'+(remindAgo(c)?' · '+remindAgo(c):''),{off:!(c.phone&&owed>0.005),attrs:`data-id="${c.id}"`,title:'A payment reminder — see it before it goes'})}
     ${ptBtn('custWa','WhatsApp',{off:!c.phone,cls:'wa',attrs:`data-id="${c.id}"`,icon:WA_ICON.replace('width="14" height="14"','width="22" height="22"'),title:'Open WhatsApp with them — the statement typed in if they owe'})}
@@ -27484,6 +27645,8 @@ function customerPanel(c){
      {l:'Bought in all',v:fmt(lifetime),s:`${inv.length} bill${inv.length===1?'':'s'} · paid ${fmt(paidTot)}`}])}
 
    ${ptBills('C',c.id,billRows,'custPay','Take payment')}
+
+   ${custCollCard(c)}
 
    ${inactiveBand('C',c)}
    ${bfLine('C',c.id)}
@@ -27511,7 +27674,7 @@ function customerPanel(c){
    ${custLoginsPanel(c)}
 
    <div class="pt-box pt-tabbox"><div class="cu-tabs">${tabs.map(t=>`<button class="${custTab===t[0]?'on':''}" data-custtab="${t[0]}">${t[1]}${t[2]!==undefined?`<i>${t[2]}</i>`:''}</button>`).join('')}</div>
-   <div class="cu-tab-body" key="${custTab}">${({overview:()=>custOverview(c,inv,open,rc,webOrders,ag,owed),bills:()=>custBills(c,inv),sites:()=>custSites(c),payments:()=>custPayments(c,rc),notes:()=>partyNotesPanel('C',c.id),statement:()=>custStatement(c),details:()=>custDetails(c)})[custTab]()}</div></div>`;
+   <div class="cu-tab-body" key="${custTab}">${({overview:()=>custOverview(c,inv,open,rc,webOrders,ag,owed),bills:()=>custBills(c,inv),sites:()=>custSites(c),payments:()=>custPayments(c,rc),colls:()=>custColls(c),notes:()=>partyNotesPanel('C',c.id),statement:()=>custStatement(c),details:()=>custDetails(c)})[custTab]()}</div></div>`;
 }
 /* ---- "their own outstanding page" — the bar at the top of a customer's or a supplier's card ----
    It is the first thing on the page because it is the thing that stops the phone calls: on, and they
@@ -34450,7 +34613,7 @@ function duCatChips(owingAll) {
    · Payments received · Cheques to bank · Cheques to pass (our own, with what each account holds).
    Nothing here is a new record of money: the buttons are the ones on the pages those things live on.
    ===================================================================================================== */
-let acTab='bills', acShow='wait', acQ='', acDmgShow='open';
+let acTab='bills', acShow='wait', acQ='', acDmgShow='open', acCollShow='open';
 /* 3 Dec 2026, the owner asked: the day's sales, the profit, the total customers owe, what the banks hold — these
    are for the admins. Anyone else (the accounts desk too) asks, an admin says yes, and they are open to that
    person for half an hour; after that it is asked again. The single rows they work on stay as they are. */
@@ -34627,6 +34790,22 @@ function acctDesk(){
          <td style="white-space:nowrap;text-align:right">${o?`<button class="btn tape sm" data-act="dmgMove" data-no="${noteEsc(d.no)}">Settle</button> <button class="btn ghost sm" data-act="dmgTell" data-no="${noteEsc(d.no)}" ${sp.phone?'':'disabled'}>Text supplier</button>`:`<button class="btn ghost sm" data-act="dmgMove" data-no="${noteEsc(d.no)}">Change</button>`} <button class="btn ghost sm" data-act="dmgLabel" data-no="${noteEsc(d.no)}">Labels</button></td></tr>` }).join('')}</table></div>`
       :`<div class="ac-empty">${acDmgShow==='open'?'✓ No damage return is open.':'Nothing here.'}</div>`}`;
   }
+  if(tab==='coll'){
+    const every=colls().map(k=>({k,x:collSum(k)})), open=every.filter(e=>e.x.open), done=every.filter(e=>!e.x.open);
+    const list=(acCollShow==='open'?open:acCollShow==='done'?done:every).filter(e=>has(e.k.no,e.k.to,e.k.note,...e.x.custs.map(id=>(C(id)||{}).name),...e.k.lines.map(l=>l.no))).slice().reverse();
+    body=`<h2 class="ac-h">Bills sent for collection <span class="muted">— who has which unpaid bills, and what has come in on them</span></h2>
+     <div class="ac-bar"><div class="tabs" style="margin:0">${[['open',`Out (${open.length})`],['done',`Finished (${done.length})`],['all','All']].map(t=>`<button class="${acCollShow===t[0]?'on':''}" data-act="acCollShow" data-t="${t[0]}">${t[1]}</button>`).join('')}</div>
+      <input id="acQ" placeholder="Find a sheet, a collector, a customer, a bill…" value="${noteEsc(acQ)}" oninput="acQ=this.value;render()" style="max-width:300px">
+      <span style="margin-left:auto"><button class="btn tape sm" data-act="collNew">+ Send bills for collection</button></span></div>
+     ${list.length?`<div style="overflow-x:auto"><table class="tbl ac-tbl"><tr><th>Sheet</th><th>Sent on</th><th>Given to</th><th>Customers</th><th>Bills</th><th class="n">Sent</th><th class="n">Received</th><th class="n">Still out</th><th></th></tr>
+      ${list.slice(0,300).map(({k,x})=>{ const d=days(k.date), names=x.custs.map(id=>(C(id)||{}).name||'Customer');
+        return `<tr class="${x.open?'ac-wait':''}"><td><a href="#" data-act="collOpen" data-no="${noteEsc(k.no)}"><b>${noteEsc(k.no)}</b></a></td>
+         <td>${noteEsc(k.date)}${x.open&&d>0?`<div><span class="tag ${d>14?'bad':d>3?'warn':'blue'}">${d} day${d===1?'':'s'} out</span></div>`:''}</td><td><b>${noteEsc(k.to||'—')}</b>${k.note?`<div class="muted">${noteEsc(k.note)}</div>`:''}</td>
+         <td>${noteEsc(names.slice(0,2).join(', '))}${names.length>2?` <span class="muted">+${names.length-2} more</span>`:''}</td><td>${k.lines.length}${x.open?`<div class="muted">${x.nOut} out</div>`:''}</td>
+         <td class="n">${fmt(x.sent)}</td><td class="n">${x.got>0.005?fmt(x.got):'—'}</td><td class="n">${x.open?`<b class="rust">${fmt(x.out)}</b>`:'<span class="tag ok">'+(k.closed?'closed':'settled')+'</span>'}</td>
+         <td style="white-space:nowrap;text-align:right"><button class="btn ${x.open?'tape':'ghost'} sm" data-act="collOpen" data-no="${noteEsc(k.no)}">${x.open?'Open · take payment':'Open'}</button> <button class="btn ghost sm" data-act="collPrint" data-no="${noteEsc(k.no)}">Print</button></td></tr>` }).join('')}</table></div>`
+      :`<div class="ac-empty">${acCollShow==='open'?(q?'Nothing matches.':'No bill is out for collection. Press “Send bills for collection” to hand some over.'):'Nothing here.'}</div>`}`;
+  }
   if(tab==='chqin'){
     const list=chIn.filter(c=>acDayHit('chqin',c.date)&&has(c.no,c.party,c.bank,c.amount));
     body=`<h2 class="ac-h">Cheques to deposit <span class="muted">— customers' cheques in hand, by the date on the cheque</span></h2>
@@ -34661,6 +34840,7 @@ function acctDesk(){
     ${tile('chqout','Cheques to pass',outDue.length,`up to today · ${chOut.length} in all`,outDue.length>0)}
     ${tile('chqin','Cheques to deposit',inDue.length,`up to today · ${chIn.length} in hand`,inDue.length>0)}
     ${tile('owing','Customer outstanding',figMoney(sum(owing,x=>x.owed)),`${owing.length} customer${owing.length===1?'':'s'}`)}
+    ${(()=>{ const o=collOpen().map(collSum), n=o.reduce((a,x)=>a+x.nOut,0); return tile('coll','Sent for collection',figMoney(o.reduce((a,x)=>a+x.out,0)),n?`${n} bill${n===1?'':'s'} out · ${o.length} sheet${o.length===1?'':'s'}`:'nothing out') })()}
     ${tile('paid','Payment receipts to attach',acRcptWait().length,`${paidToday.length} payment${paidToday.length===1?'':'s'} today · ${figMoney(sum(paidToday,p=>p.amount))}`,acRcptWait().length>0)}
     ${(()=>{ const o=(S.damages||[]).filter(d=>d.sid&&['held','sent'].includes(d.status)), h=o.filter(d=>d.status==='held').length; return tile('dmg','Damage returns',o.length,o.length?`${h} still in the shop · ${o.length-h} with the company`:'none open',h>0||(typeof phoneDmgWaiting==='function'&&phoneDmgWaiting().length>0)) })()}
    </div>
@@ -38367,6 +38547,15 @@ document.addEventListener('click',e=>{
     dmgPhoneIn:()=>{ const e=phoneDmgs().find(x=>x.id===a.dataset.id); if(!e) return; const sel=a.closest('tr').querySelector('[data-pdsup]'); if(sel&&+sel.value) e.sid=+sel.value; if(!dmgPhoneBook(e)) toast(e.why||'It could not be added','warn') },
     dmgPhoneDrop:()=>{ const e=phoneDmgs().find(x=>x.id===a.dataset.id); if(!e||!confirm(`Drop the return of ${e.name} sent by ${e.by}? Nothing is booked.`)) return; Object.assign(e,{status:'dropped',why:'dropped by '+S.user.name}); persist(true); render() },
     acDmgShow:()=>{ acDmgShow=a.dataset.t; render() },
+    acCollShow:()=>{ acCollShow=a.dataset.t; render() },
+    collNew:()=>collNewModal({cid:+a.dataset.id||0}),
+    collSend:()=>{ const id=+a.dataset.id; collNewModal({cid:id,nos:ptTicked('C',id)}) },
+    collOpen:()=>collModal(a.dataset.no), collPrint:()=>collSheet(a.dataset.no),
+    collPay:()=>{ const k=colls().find(x=>x.no===a.dataset.no), id=+a.dataset.id; if(!k) return; const nos=collSum(k).ls.filter(y=>y.l.cid===id&&y.out>0.005).map(y=>y.l.no);
+      document.querySelectorAll('.modal.coll-win').forEach(x=>x.remove()); custPayModal(id,nos) },
+    collBack:()=>{ const why=prompt(`Bill ${a.dataset.bill} came back without the money. Why? (it stays owing, and can go out again)`,''); if(why===null) return; collBack(a.dataset.no,a.dataset.bill,why); render(); collModal(a.dataset.no) },
+    collClose:()=>{ if(!confirm(`Close ${a.dataset.no}? Every bill still out on it comes back unpaid. The customers still owe.`)) return; collBack(a.dataset.no,'','sheet closed'); render(); collModal(a.dataset.no) },
+    collCust:()=>{ document.querySelectorAll('.modal.coll-win').forEach(x=>x.remove()); custSel=+a.dataset.id; go('customers') },
     supStock:()=>{ const s=SU(+a.dataset.id); if(s){ supStockAsk(s); persist(true); render() } },
     supStockLog:()=>go('supstock'),
     quickPur:()=>quickPurModal(+a.dataset.id||undefined),
