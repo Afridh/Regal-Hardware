@@ -44,10 +44,12 @@ ok(await pg.evaluate(() => window.eval('S').collections.length === 0 && !!docume
 await pg.type('.modal #clTo', 'Kamal'); await pg.type('.modal #clNote', 'Polonnaruwa side'); await shot(pg, 'coll-new.png');
 await pg.click('.modal #clOk'); await wait(500);
 const s1 = await pg.evaluate(() => { const S = window.eval('S'), k = S.collections[0] || {}; return { n: S.collections.length, no: k.no, to: k.to, lines: (k.lines || []).map(l => [l.no, l.amt]), sheet: (window._sheets[0] || '').replace(/<[^>]+>/g, ' '),
-  win: !!document.querySelector('.modal.coll-win'), owes: window.eval('partyBal')('C', window._cid), of: (window.eval('collOf')(window._b[0]) || {}).no } });
+  a5: /@page\{size:A5 landscape/.test(window._sheets[0] || ''), raw: window._sheets[0] || '', win: !!document.querySelector('.modal.coll-win'), owes: window.eval('partyBal')('C', window._cid), of: (window.eval('collOf')(window._b[0]) || {}).no } });
 ok(s1.n === 1 && s1.no === 'COL-0001' && s1.to === 'Kamal' && s1.lines.length === 2 && s1.lines.every((l, i) => l[0] === pre.nos[i] && Math.abs(l[1] - pre.bal[i]) < 0.005), 'the sheet is made: COL-0001 with the two bills and what each owes', JSON.stringify(s1.lines));
 ok(pre.nos.every(n => s1.sheet.includes(n)) && s1.sheet.includes(pre.name) && /Kamal/.test(s1.sheet) && /bills sent for collection/i.test(s1.sheet) && /Taken by/.test(s1.sheet), 'the summary sheet prints: the customer, the bills, the total, places to sign');
 ok(Math.abs(s1.owes - pre.owes) < 0.005 && s1.of === 'COL-0001', 'the customer still owes the same — the bills are only marked as out');
+ok(s1.a5, 'the sheet is set to A5 paper, landscape');
+if (OUT) { const p2 = await b.newPage(); await p2.setContent(s1.raw); await p2.pdf({ path: path.join(OUT, 'coll-sheet.pdf'), preferCSSPageSize: true }); await p2.setViewport({ width: 900, height: 640 }); await p2.screenshot({ path: path.join(OUT, 'coll-paper.png') }); await p2.close() }
 ok(s1.win, 'the sheet opens on the screen'); await shot(pg, 'coll-sheet.png');
 // take the payment from the sheet
 await pg.click('.modal.coll-win [data-act="collPay"]'); await wait(400);
