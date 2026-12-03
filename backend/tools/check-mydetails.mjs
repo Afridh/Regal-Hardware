@@ -33,7 +33,7 @@ const board = await pg.evaluate(() => { const S = window.eval('S'), D = window.e
   if (btn) btn.click();
   return { id: e.id, name: e.name, btn: !!btn, modal: (document.querySelector('.modal') || {}).innerText || '' } });
 ok(board.btn, 'the board: "Other" is among the breaks');
-ok(/Another break/.test(board.modal) && /Prayer/.test(board.modal), 'it asks what the break is for');
+ok(/Another break/.test(board.modal) && /Washroom/.test(board.modal) && /Prayer/.test(board.modal), 'it asks what the break is for');
 await pg.evaluate(() => document.querySelectorAll('.modal').forEach(m => m.remove()));
 
 // the same person, signed in as a Salesman: their own screen
