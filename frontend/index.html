@@ -36047,6 +36047,8 @@ function userModal(name){
   // a sign-in is optional: staff who only need an attendance card are added with a name and a role
   const initLogin = u ? u.canLogin !== false : false;
 
+  // their staff card: the details the shop keeps about the person (2 Dec 2026: filled in here too)
+  const uEmp=(u&&(S.employees||[]).find(e=>[e.name,e.userName].some(v=>String(v||'').toLowerCase().trim()===u.name.toLowerCase().trim())))||{};
   const m=modal(`<h2>${u?'Edit '+u.name:'Add someone'}</h2>
    <div class="grid3">
     <div class="f"><label>Name</label><input id="uName" value="${u?u.name:''}" ${u&&u.name==='Afridh'&&!isSuperAdmin?'readonly':''}></div>
@@ -36062,6 +36064,12 @@ function userModal(name){
      <div class="muted">Automatically assigned Sales ID for salesperson performance & attribution</div>
     </div>
    </div>
+   <div class="card" id="uDetails" style="padding:10px 12px;margin:4px 0 8px"><b>Employee details</b> <span class="muted">— kept on their staff card. They can also fill these in themselves on their Attendance screen.</span>
+    <div class="grid3" style="margin-top:8px">
+     <div class="f"><label>Mobile</label><input id="uPhone" inputmode="tel" value="${escM((u&&u.phone)||uEmp.phone||'')}" placeholder="07XXXXXXXX">
+      <div class="muted">Texts about their day, and sign-in codes, go here</div></div>
+     ${MY_FIELDS.slice(1).map(([k,l,ph,ty])=>`<div class="f"><label>${l}</label><input id="ud_${k}" type="${ty}" value="${noteEsc(uEmp[k]||'')}" placeholder="${noteEsc(ph)}" maxlength="120" autocomplete="off"></div>`).join('')}
+    </div></div>
    <label class="chk" style="margin:4px 0 8px;padding:9px 11px;border:1px solid var(--line);border-radius:var(--r);background:var(--panel);display:flex;gap:8px;align-items:center;font-weight:600">
     <input type="checkbox" id="uLogin" ${initLogin?'checked':''} ${u&&u.role==='Super Admin'?'disabled':''}> 🔑 Can sign in to the POS
     <span class="muted" style="font-weight:400">— tick to give them a password. Leave it off for staff who only need an attendance card.</span></label>
@@ -36072,8 +36080,6 @@ function userModal(name){
       <div class="muted">Typed first on the lock screen</div></div>
      <div class="f"><label>${u&&(u.pinHash||u.pin)?'New PIN (blank keeps theirs)':'PIN — 4 to 6 digits'}</label><input id="uPin" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="${u&&(u.pinHash||u.pin)?'•••• set':'e.g. 4821'}">
       <div class="muted">Their user code and this PIN open the till</div></div>
-     <div class="f"><label>Mobile</label><input id="uPhone" inputmode="tel" value="${u&&u.phone?escM(u.phone):''}" placeholder="07XXXXXXXX">
-      <div class="muted">Sign-in codes are texted here when they have no PIN to hand</div></div>
     </div>
     <h2 style="margin-top:6px">Fine-grained permissions</h2>
     <div class="permgrid" id="uPerms">${PERMS.map(p=>`<label class="chk"><input type="checkbox" data-perm="${p[0]}" ${perms.has(p[0])?'checked':''}> ${p[1]}</label>`).join('')}</div>
@@ -36154,6 +36160,9 @@ function userModal(name){
     if(typedCode&&S.users.some(x=>x!==u&&x.active!==false&&String(x.uid||'').toUpperCase()===typedCode))return fail(`${typedCode} is someone else's user code`);
     const ph0=(m.querySelector('#uPhone').value||'').replace(/\D/g,'');
     if(ph0&&!/^0\d{9}$/.test(ph0))return fail('Enter the mobile like 0771234567');
+    const det={}; MY_FIELDS.slice(1).forEach(([k])=>{ det[k]=((m.querySelector('#ud_'+k)||{}).value||'').trim() });
+    if(det.emgPhone){ let d=det.emgPhone.replace(/\D/g,''); if(d.startsWith('94')&&d.length===11) d='0'+d.slice(2);
+      if(!/^0\d{9}$/.test(d)) return fail('Enter the mobile of the emergency contact like 0771234567'); det.emgPhone=d }
     const pass=canLogin?(m.querySelector('#uPass').value||'').trim():'';
     if(canLogin&&!(u&&u.passHash)&&pass.length<6)return fail('Give them a password of at least six characters, or untick "Can sign in"');
     if(pass&&pass.length<6)return fail('A password needs at least six characters');
@@ -36260,6 +36269,10 @@ function userModal(name){
     if(oldName && oldName.toLowerCase().trim() !== lowerNm) delete LVC().groups[oldName.toLowerCase().trim()];
     lvSetGroup(nm, m.querySelector('#uGrp').value);
     syncUsersAndStaff();
+    { const emp=(S.employees||[]).find(e=>[e.name,e.userName].some(v=>String(v||'').toLowerCase().trim()===lowerNm));
+      if(emp){ const ch=MY_FIELDS.slice(1).filter(([k])=>det[k]!==(emp[k]||'')).map(f=>f[1]); if(phoneIn&&phoneIn!==(emp.phone||'')) ch.unshift('Mobile');
+        MY_FIELDS.slice(1).forEach(([k])=>{ emp[k]=det[k] }); if(phoneIn) emp.phone=phoneIn;
+        if(ch.length){ emp.detailsAt=D(today)+' '+hhmm(nowMin())+' by '+S.user.name; try{ logTrail('other',`${nm}: staff details changed by ${S.user.name} — ${ch.join(', ')}`,{ref:emp.code||String(emp.id)}) }catch(err){} } } }
     try { localStorage.setItem(STORE_KEY, snapshotTxt()); } catch(_){}
     persist(true);
     if(typeof BroadcastChannel !== 'undefined'){
