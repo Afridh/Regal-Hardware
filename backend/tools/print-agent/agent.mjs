@@ -58,16 +58,43 @@ const billOf = (html) => { const m = /<div id="printArea"[^>]*>([\s\S]*)<\/div>\
 
 async function getBrowser() {
   if (browser && browser.connected) return browser;
-  browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ['--no-sandbox', '--disable-gpu'] });
+  // 3 Dec 2026: a page kept open between bills sits in the background, and Chrome slows or freezes background
+  // pages — after a quiet half hour the next bill hung for three minutes and then failed. The switches stop
+  // Chrome doing that; protocolTimeout makes a stuck step give up in seconds, not minutes (see render below).
+  browser = await puppeteer.launch({ executablePath: chrome, headless: true, protocolTimeout: 20000,
+    args: ['--no-sandbox', '--disable-gpu', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
+      '--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling', '--disable-hang-monitor'] });
   // Chrome gone (closed, crashed, ended from outside): the pages kept open belonged to it — forget them, so the
   // next bill opens fresh ones in a new Chrome instead of failing on a dead page
   browser.on('disconnected', () => { held.clear(); browser = null; log('drawing: Chrome closed — a new one opens with the next bill'); });
   return browser;
 }
 
-/** Render the bill to a PNG at print resolution. */
+/** Render the bill to a PNG at print resolution. A drawing that sticks is not waited on and not given up on:
+ *  the kept pages are thrown away and it is drawn again on a new page; if that sticks too, Chrome itself is
+ *  closed and a new one draws it. Only then does the bill fail. (3 Dec 2026) */
 async function render(format, html, opt = {}) {
-  const f = cfg[format]; if (!f) throw new Error('unknown format ' + format);
+  if (!cfg[format]) throw new Error('unknown format ' + format);
+  let last;
+  for (let go = 1; go <= 3; go++) {
+    let timer;
+    try {
+      const stuck = new Promise((_, no) => { timer = setTimeout(() => no(new Error('drawing the bill took too long')), go === 1 ? 15000 : 30000) });
+      const o = {}; const file = await Promise.race([renderOnce(format, html, o), stuck]);
+      Object.assign(opt, o);
+      if (go > 1) log(`drawing: ${format} came out on try ${go}`);
+      return file;
+    } catch (e) {
+      last = e; log(`drawing: ${format} try ${go} did not come out (${String(e.message).slice(0, 90)}) — ${go === 1 ? 'again on a new page' : go === 2 ? 'again in a new Chrome' : 'giving up'}`);
+      for (const k of held.values()) { try { k.page.close().catch(() => {}) } catch (x) {} }
+      held.clear();
+      if (go === 2 && browser) { const old = browser; browser = null; try { old.removeAllListeners('disconnected'); const pr = old.process(); old.close().catch(() => {}); setTimeout(() => { try { pr && pr.kill() } catch (x) {} }, 2000) } catch (x) {} }
+    } finally { clearTimeout(timer) }
+  }
+  throw last;
+}
+async function renderOnce(format, html, opt = {}) {
+  const f = cfg[format];
   const b = await getBrowser();
   const over = Math.max(1, Math.min(4, +f.oversample || 2));       // drawn this many times too big, then shrunk
   const css = styleOf(html), bill = billOf(html);
@@ -76,10 +103,23 @@ async function render(format, html, opt = {}) {
 
   let page, fresh = false;
   if (keep) {
-    page = keep.page;
-    // the styles are already in this page: only the bill itself is new
-    await page.evaluate((b) => { document.getElementById('printArea').innerHTML = b }, bill);
-  } else {
+    // the styles are already in this page: only the bill itself is new. A kept page that does not answer in four
+    // seconds has gone to sleep: it is dropped and the bill is drawn on a new page, a few seconds late, not lost.
+    let t;
+    try {
+      // Chrome draws only the page in front. With a receipt page and an A5 page both kept, the one printed
+      // before the other was left behind it, and its next bill waited three minutes and failed — every time the
+      // shop went receipt → A5 → receipt. So the kept page is brought to the front first.
+      await Promise.race([keep.page.bringToFront().then(() => keep.page.evaluate((b) => { document.getElementById('printArea').innerHTML = b }, bill)),
+        new Promise((_, no) => { t = setTimeout(() => no(new Error('the kept page did not answer')), 4000) })]);
+      page = keep.page;
+    } catch (e) {
+      log(`drawing: ${format} — ${String(e.message).slice(0, 80)}; drawn on a new page instead`);
+      if (held.get(format) === keep) held.delete(format);
+      keep.page.close().catch(() => {});
+    } finally { clearTimeout(t) }
+  }
+  if (!page) {
     page = await b.newPage();
     fresh = true;
     await page.setViewport({ width: f.widthPx, height: 800, deviceScaleFactor: (f.scale || 1) * over });
@@ -147,7 +187,7 @@ async function render(format, html, opt = {}) {
     held.set(format, { page, css });        // kept for the next bill, stylesheet and all
     return file;
   } catch (e) {
-    held.delete(format);                    // a page that has gone wrong is not worth keeping
+    if ((held.get(format) || {}).page === page) held.delete(format);   // a page that has gone wrong is not worth keeping
     try { await page.close() } catch (x) {}
     throw e;
   }
