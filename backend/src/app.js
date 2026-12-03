@@ -106,6 +106,7 @@ if (!process.env.VERCEL && fs.existsSync(appDir)) {
   app.get('/', fresh, (_req, res) => res.sendFile(path.join(appDir, 'store.html')));
   app.get(['/classic', '/classic/'], fresh, (_req, res) => res.sendFile(path.join(appDir, 'shop.html')));
   app.get(['/colours', '/colours/', '/colors', '/colors/'], fresh, (_req, res) => res.sendFile(path.join(appDir, 'colours.html')));   // the Colour Studio (1 Dec 2026)
+  app.get(['/demo', '/demo/'], fresh, (_req, res) => res.sendFile(path.join(appDir, 'demo.html')));   // the till's look to try: no sign-in, no server, nothing saved (3 Dec 2026)
   // /shelf: the same app, opening on the product pictures for the tablet (15 Nov 2026)
   app.get(['/pos', '/pos/', '/shelf', '/shelf/'], fresh, (_req, res) => res.sendFile(path.join(appDir, 'index.html')));
   app.get(['/shift', '/shift/'], fresh, (_req, res) => res.sendFile(path.join(appDir, 'shift.html')));
