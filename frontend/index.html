@@ -3321,6 +3321,8 @@ tr.rowlink button{cursor:pointer}
 .es-det{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px}.es-det span{display:block;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--steel)}.es-det b{overflow-wrap:anywhere}
 tr.es-now td{font-weight:700;background:rgba(240,168,30,.12)}
 /* "lbl" is also the small heading over a figure on the attendance cards: that one is not a barcode label */
+.fig-lock{color:var(--steel);font-weight:600;font-size:.85em;white-space:nowrap}
+.fig-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border:1px dashed var(--line);border-radius:10px;padding:8px 12px;margin-bottom:10px;font-size:13px}.fig-bar.ok{border-style:solid;border-color:var(--chip-green,#12613d)}
 .ac-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:12px}
 .ac-tile{text-align:left;border:1px solid var(--line);background:var(--card,#fff);border-radius:12px;padding:12px 14px;cursor:pointer;font:inherit;color:inherit;display:flex;flex-direction:column;gap:2px}
 .ac-tile span{font-size:12px;color:var(--steel);font-weight:600}.ac-tile b{font-size:22px;line-height:1.2}.ac-tile small{font-size:12px;color:var(--steel)}
@@ -14804,7 +14806,7 @@ const views=[
  ['grp','Customers'],['customers','Customers','F8'],['receipts','Take a payment','F7'],['dues','Credit follow-up'],['plans','Easy payments'],['trades','Tradesmen'],['tenders','Quotations & tenders'],['jobs','Repairs & warranty'],['feedback','Customer feedback'],
  ['grp','Suppliers & buying'],['suppliers','Suppliers','F12'],['orders','Supplier orders'],['purchases','Purchases'],['payreqs','Supplier payments'],['purchasing','Purchasing & cash plan'],['damages','Damage returns'],['supstock','Who is reading the stock'],
  ['grp','Stock'],['products','Products'],['stock','Stock on hand'],['ledger','Stock ledger'],['stocktake','Stock take'],['labels','Barcode labels','F11'],['shelf','Product pictures (tablet)'],
- ['grp','Cash & banking'],['acctdesk','Accounts desk'],['counter','Open & close'],['cashup','Day book'],['cashbank','Cash & bank'],['petty','Petty cash'],['expenses','Expenses'],['chequesIn','Cheques in'],['chequesOut','Cheques out'],['chqbooks','Cheque books'],['accounting','Accounting'],
+ ['grp','Cash & banking'],['acctdesk','Accounts desk'],['acbills','Credit bills to attach'],['acchq','Cheques to pass'],['counter','Open & close'],['cashup','Day book'],['cashbank','Cash & bank'],['petty','Petty cash'],['expenses','Expenses'],['chequesIn','Cheques in'],['chequesOut','Cheques out'],['chqbooks','Cheque books'],['accounting','Accounting'],
  ['grp','Staff'],['payroll','Attendance & pay','F9'],['empsum','Employee summary'],['leave','Leave'],['users','Users & permissions'],
  ['grp','Online store'],['site','Online store'],['weborders','Online orders'],['webproducts','Online products'],['social','Social'],
  ['grp','Reports'],['reports','Reports'],['everything','Everything'],['trail','The trail'],['syslog','System log'],['ai','AI support'],
@@ -14875,7 +14877,7 @@ const SECTIONS = {
   Suppliers: ['suppliers', 'orders', 'payreqs', 'purchases', 'purchasing'],
   Stock: ['products', 'stock', 'ledger', 'inventory', 'stocktake', 'labels', 'cameras'],
   Online: ['weborders', 'webproducts', 'shopmanage', 'site', 'social'],
-  Money: ['acctdesk', 'cashbank', 'chequesIn', 'chequesOut', 'chqbooks', 'petty', 'expenses', 'accounting'],
+  Money: ['acctdesk', 'acbills', 'acchq', 'cashbank', 'chequesIn', 'chequesOut', 'chqbooks', 'petty', 'expenses', 'accounting'],
   People: ['leave', 'approvals', 'payroll', 'users'],
   Out: ['trail', 'syslog', 'messages', 'reports', 'printq'],
   System: ['settings']
@@ -14942,6 +14944,7 @@ function allowed(v){
   if(v === 'actions') return true;
   if(v === 'leave') return true;            // everybody asks for their own days off
   if(v === 'petty') return String(S.user.role||'').toLowerCase()!=='salesman'||(S.petty||[]).some(p=>p.status==='open'&&p.who===S.user.name);   // Sales staff: only while holding some            // the counter hands it out; whoever holds some puts in what they spent
+  if(v === 'acbills'||v === 'acchq') return allowed('acctdesk');   // two parts of the Accounts desk, on pages of their own
   if(v === 'acctdesk'){ if(allowed('accounting')) return true }   // the accountant's page: whoever keeps the accounts, or a role given the page itself
   if(v === 'dues') return allowed('customers');
   if(v === 'hire') return allowed('pos');
@@ -15065,6 +15068,8 @@ const ICONS={
   labels:'M3 6h4v12H3zM9 6h1v12H9zM12 6h2v12h-2zM16 6h1v12h-1zM19 6h2v12h-2z',
   purchases:'M3 4h3l2.5 11h9L20 7H7M9 20a1 1 0 100-2 1 1 0 000 2zM17 20a1 1 0 100-2 1 1 0 000 2z',
   acctdesk:'M6 3h9l4 4v14H6zM14 3v5h5M9 13l2 2 4-4M9 18h6',
+  acbills:'M8 3h8l4 4v14H8zM8 3a3 3 0 00-3 3v10a2 2 0 004 0V8M12 12h5M12 16h5',
+  acchq:'M3 6h18v12H3zM7 14h5M15 11l2 2 3-4',
   chequesIn:'M3 6h18v12H3zM7 14h5M16 10l2 2 3-4',
   chequesOut:'M3 6h18v12H3zM7 14h5M15 10h4M17 8v4',
   chqbooks:'M5 4h12a2 2 0 012 2v14H7a2 2 0 01-2-2zM5 18a2 2 0 012-2h12M9 8h6M9 11h4',
@@ -15645,14 +15650,14 @@ function renderNow(){
   const sameView = _lastRenderView === S.view;
   const keepMainScroll = (sameView && mn) ? mn.scrollTop : 0;
   _lastRenderView = S.view;
-  const r={shelf:shelfPage,home:homePage,cashbank:cashBankPage,counter:counterPage,syslog:sysLog,printq,cameras,everything,actions:inbox,returns:returnsPage,leave:leavePage,chqbooks:chqBooksPage,petty:pettyPage,dues:duesPage,acctdesk:acctDesk,hire:hirePage,plans:plansPage,dlv:dlvPage,trades:tradesPage,billdesign,shopmanage:site,cashup,ai,updates,recall,stocktake:stockTake,collect:collectPage,serials,damages,jobs,supstock,dashboard,pos:()=>({quick:posQuick,classic:posClassic,phone:posPhone}[tillNow()]||pos)(),bills,docs,receipts,weborders:site,site,webproducts:webProducts,tenders,products:()=>{invTab='products';return inventory()},stock:()=>{invTab='stock';return inventory()},ledger:()=>{invTab='ledger';return inventory()},vouchers:()=>(typeof vouchers==='function'?vouchers():''),transfers:()=>(typeof transfers==='function'?transfers():''),issues:()=>(typeof storeIssues==='function'?storeIssues():''),approvals:()=>{ inTab=apTab==='done'?'history':'decide'; return inbox() },feedback:feedbackPage,startup:startupScreen,customers,suppliers,orders,inventory,labels,purchases,purchasing,payreqs,chequesIn,chequesOut,expenses,accounting,payroll,users,messages,social,reports,settings,trail}[S.view];
+  const r={shelf:shelfPage,home:homePage,cashbank:cashBankPage,counter:counterPage,syslog:sysLog,printq,cameras,everything,actions:inbox,returns:returnsPage,leave:leavePage,chqbooks:chqBooksPage,petty:pettyPage,dues:duesPage,acctdesk:()=>acctDesk(),acbills:()=>acctDesk('bills'),acchq:()=>acctDesk('chqout'),hire:hirePage,plans:plansPage,dlv:dlvPage,trades:tradesPage,billdesign,shopmanage:site,cashup,ai,updates,recall,stocktake:stockTake,collect:collectPage,serials,damages,jobs,supstock,dashboard,pos:()=>({quick:posQuick,classic:posClassic,phone:posPhone}[tillNow()]||pos)(),bills,docs,receipts,weborders:site,site,webproducts:webProducts,tenders,products:()=>{invTab='products';return inventory()},stock:()=>{invTab='stock';return inventory()},ledger:()=>{invTab='ledger';return inventory()},vouchers:()=>(typeof vouchers==='function'?vouchers():''),transfers:()=>(typeof transfers==='function'?transfers():''),issues:()=>(typeof storeIssues==='function'?storeIssues():''),approvals:()=>{ inTab=apTab==='done'?'history':'decide'; return inbox() },feedback:feedbackPage,startup:startupScreen,customers,suppliers,orders,inventory,labels,purchases,purchasing,payreqs,chequesIn,chequesOut,expenses,accounting,payroll,users,messages,social,reports,settings,trail}[S.view];
   if(mn && typeof r === 'function'){
     const sn0=mn.querySelector('.subnav'), snTop=sn0&&sameView?sn0.scrollTop:0;   // the section list keeps where it was scrolled to
     /* the box being typed in keeps its place: a redraw from elsewhere (another tab saving, the books coming in)
        used to drop the cursor, so letters typed during it landed in the wrong place */
     const fe=document.activeElement, keep=sameView&&fe&&fe.id&&mn.contains(fe)&&/^(INPUT|TEXTAREA)$/.test(fe.tagName)?{id:fe.id,s:fe.selectionStart,e:fe.selectionEnd}:null;
     let lists=[]; try{ if(sameView) lists=scrollKeys(mn) }catch(e){}
-    try{ mn.innerHTML = r(); try{ if(lists.length) scrollKeysBack(mn,lists) }catch(e){} if(snTop){ const sn1=mn.querySelector('.subnav'); if(sn1) sn1.scrollTop=snTop }
+    try{ mn.innerHTML = (FIG_PAGES.includes(S.view)&&!figOk())?figLock():r(); try{ if(lists.length) scrollKeysBack(mn,lists) }catch(e){} if(snTop){ const sn1=mn.querySelector('.subnav'); if(sn1) sn1.scrollTop=snTop }
       if(keep){ const ne=document.getElementById(keep.id); if(ne&&ne!==document.activeElement){ ne.focus({preventScroll:true}); try{ if(keep.s!=null) ne.setSelectionRange(Math.min(keep.s,ne.value.length),Math.min(keep.e,ne.value.length)) }catch(e){} } } }
     catch(err){
       /* a page that cannot be drawn used to leave the screen blank, with no way to tell why */
@@ -15681,7 +15686,7 @@ function renderNow(){
   if(S.view==='social') socialAfter();
   if(S.view==='collect') collectAfter();
   if(S.view==='serials'){ const sq=$('#srQ'); if(sq){ sq.oninput=e=>{srQ=e.target.value;render();const n=$('#srQ');n.focus();n.setSelectionRange(n.value.length,n.value.length)};
-    if(document.activeElement===document.body) sq.focus() } } if(S.view==='labels') labelsAfter(); if(S.view==='receipts') receiptsAfter(); if(S.view==='dashboard') dashboardAfter();
+    if(document.activeElement===document.body) sq.focus() } } if(S.view==='labels') labelsAfter(); if(S.view==='receipts') receiptsAfter(); if(S.view==='dashboard'&&figOk()) dashboardAfter();
 
   if(S.view==='billdesign') billdesignAfter();
   if(isStore()){ shopmanageAfter(); storeAfter(); }
@@ -25912,6 +25917,7 @@ function applyApproval(a){
     case 'billCancel':{ const inv=S.sales.find(x=>x.no===d.no); if(inv&&(Math.abs(inv.total-d.total)>0.005||Math.abs(inv.paid-d.paid)>0.005)) throw new Error('The bill has changed since this was asked. Ask again.'); billCancelNow(d.no,d.why,S.user.name,a.by); persist(true); break }
     case 'expChange':{ const who=a.by+' (approved by '+S.user.name+')'; if(d.del) expApplyDel(d.no,who); else expApplyEdit(d.no,d.vals,who); break }
     case 'partyActive': partyActivate(d.type,d.id,S.user.name); break;      // the yes itself is what the till looks for (dirApproved)
+    case 'seeFigures':{ if(!payBoss()) throw new Error('Only an admin can open the figures'); break }   // the yes itself opens them, for FIG_MIN minutes (figGrant)
     case 'stockAdj':{ if(d.phoneIds) phonePost(d.phoneIds,true);
       // stock added on an item: so many more than there are when it is approved
       else if(d.damage){ const p=P(d.damage.pid); if(!p) throw new Error('The item is gone'); if(+d.damage.qty>p.stock+1e-9) throw new Error(`Only ${fq(p.stock)} ${p.unit} of ${p.name} left`); addDamage(d.damage) }
@@ -26038,6 +26044,7 @@ function decideApproval(id,ok,note){
   const a=(S.approvals||[]).find(x=>x.id===id); if(!a||a.status!=='pending') return;
   if(!canApprove()) return toast('Only the owner can decide this');
   if(PAY_APPROVALS.includes(a.kind)&&!payBoss()) return toast('Only an Admin or the Super Admin can approve a payment');
+  if(a.kind==='seeFigures'&&!payBoss()) return toast('Only an Admin, the Owner or the Super Admin can open the figures to someone');
   if(a.kind==='stockAdj'&&!payBoss()) return toast('Only an Admin, the Owner or the Super Admin can approve a stock adjustment');
   if(a.kind==='billCancel'&&!payBoss()) return toast('Only an Admin, the Owner or the Super Admin can approve cancelling a bill');
   if(a.kind==='prodDel'&&!payBoss()) return toast('Only an Admin, the Owner or the Super Admin can approve deleting a product');
@@ -34255,7 +34262,33 @@ function duCatChips(owingAll) {
    · Payments received · Cheques to bank · Cheques to pass (our own, with what each account holds).
    Nothing here is a new record of money: the buttons are the ones on the pages those things live on.
    ===================================================================================================== */
-let acTab='bills', acShow='wait', acQ='';
+let acTab='owing', acShow='wait', acQ='';
+/* 3 Dec 2026, the owner asked: the day's sales, the profit, the total customers owe, what the banks hold — these
+   are for the admins. Anyone else (the accounts desk too) asks, an admin says yes, and they are open to that
+   person for half an hour; after that it is asked again. The single rows they work on stay as they are. */
+const FIG_MIN=30, FIG_PAGES=['dashboard','reports','accounting'];
+const figGrant=()=>(S.approvals||[]).find(a=>a.kind==='seeFigures'&&a.by===S.user.name&&a.status==='approved'&&Date.now()-(+a.decidedTs||0)<FIG_MIN*60000);
+const figOk=()=>payBoss()||!!figGrant();
+const figPending=()=>(S.approvals||[]).some(a=>a.kind==='seeFigures'&&a.by===S.user.name&&a.status==='pending');
+const figMoney=(v)=>figOk()?fmt(v):'<span class="fig-lock" title="Only an admin sees this — ask to see it">🔒 hidden</span>';
+function figAsk(){
+  if(figOk()) return render();
+  if(figPending()) return toast('Already asked — waiting for an admin to say yes');
+  requestApproval('seeFigures',`${S.user.name} asks to see the shop's figures`,`Sales, profit, total outstanding and what the banks hold — open to them for ${FIG_MIN} minutes`,{user:S.user.name});
+}
+function figBar(){
+  if(payBoss()) return '';
+  const g=figGrant();
+  if(g){ const till=new Date((+g.decidedTs||0)+FIG_MIN*60000); return `<div class="fig-bar ok">🔓 The totals are open to you until <b>${till.toTimeString().slice(0,5)}</b> — ${noteEsc(g.decidedBy||'an admin')} said yes.</div>` }
+  return `<div class="fig-bar">🔒 Totals are for the admins. ${figPending()?'<b>Asked — waiting for an admin to say yes.</b>':`<button class="btn tape sm" data-act="figAsk">Ask an admin to see them</button>`}</div>`;
+}
+function figLock(){
+  const name=(views.find(v=>v[0]===S.view)||[])[1]||'This page';
+  return `<h1>${name}</h1><div class="card" style="max-width:640px;margin:30px auto;padding:26px;text-align:center">
+    <div style="font-size:34px">🔒</div><h2 style="margin:6px 0">For the admins</h2>
+    <div class="muted">The day's sales, the profit and the totals are shown to an admin. To see them, ask — once an admin says yes this page opens for you for ${FIG_MIN} minutes.</div>
+    <div style="margin-top:14px">${figPending()?'<b>Asked — waiting for an admin to say yes.</b>':'<button class="btn tape" data-act="figAsk">Ask an admin</button>'}</div></div>`;
+}
 const AC_FROM_DEFAULT='2026-12-01';
 const acFrom=()=>(S.acct&&S.acct.from)||AC_FROM_DEFAULT;
 const acBills=()=>S.sales.filter(s=>!s.cancelled&&!(typeof isBF==='function'&&isBF(s))&&String(s.date||'')>=acFrom()&&(s.type==='CREDIT'||(s.pays||[]).some(p=>p.method==='CREDIT')));
@@ -34273,15 +34306,16 @@ function acAttach(no,on){
   persist(true); render(); toast(on?`${no} — attached`:`${no} — not attached again`,'ok');
 }
 function acSetFrom(v){ if(!payBoss()) return; if(!/^\d{4}-\d\d-\d\d$/.test(v)) return; S.acct={...(S.acct||{}),from:v}; persist(true); render() }
-function acctDesk(){
+function acctDesk(only){
+  const tab=only||(["bills","chqout"].includes(acTab)?"owing":acTab);
   const bills=acBills(), wait=bills.filter(s=>!s.attached), owing=acOwing(), chIn=acChqIn(), chOut=acChqOut(), paid=acPaid(30);
   const sum=(a,f)=>a.reduce((x,y)=>x+(+f(y)||0),0), t0=D(today);
   const paidToday=paid.filter(p=>p.date===t0), inDue=chIn.filter(c=>CHQ_DAYS(c.date)<=0), outWeek=chOut.filter(c=>CHQ_DAYS(c.date)<=7);
-  const tile=(k,l,v,sub,bad)=>`<button class="ac-tile ${acTab===k?'on':''} ${bad?'bad':''}" data-act="acTab" data-t="${k}"><span>${l}</span><b>${v}</b><small>${sub}</small></button>`;
+  const tile=(k,l,v,sub,bad)=>`<button class="ac-tile ${tab===k?'on':''} ${bad?'bad':''}" data-act="acTab" data-t="${k}"><span>${l}</span><b>${v}</b><small>${sub}</small></button>`;
   const q=acQ.trim().toLowerCase(), has=(...xs)=>!q||xs.some(x=>String(x||'').toLowerCase().includes(q));
   const days=(d)=>Math.max(0,Math.round((today-new Date(d))/864e5));
   let body='';
-  if(acTab==='bills'){
+  if(tab==='bills'){
     const list=(acShow==='wait'?wait:acShow==='done'?bills.filter(s=>s.attached):bills).filter(s=>has(s.no,C(s.customerId).name,s.by))
       .sort((a,b)=>acShow==='wait'?String(a.date).localeCompare(String(b.date))||String(a.no).localeCompare(String(b.no)):String(b.date).localeCompare(String(a.date))||String(b.no).localeCompare(String(a.no)));
     body=`<div class="ac-bar"><div class="tabs" style="margin:0">${[['wait',`To attach (${wait.length})`],['done',`Attached (${bills.length-wait.length})`],['all','All']].map(t=>`<button class="${acShow===t[0]?'on':''}" data-act="acShow" data-t="${t[0]}">${t[1]}</button>`).join('')}</div>
@@ -34296,9 +34330,9 @@ function acctDesk(){
            :`<button class="btn tape sm" data-act="acAttach" data-no="${s.no}" title="The printed bill is pinned to the manual bill">📎 Mark attached</button>`}</td></tr>` }).join('')}</table></div>${list.length>400?`<div class="muted">Showing the first 400 of ${list.length} — use the search.</div>`:''}`
       :`<div class="ac-empty">${acShow==='wait'?(q?'Nothing matches.':'✓ Every credit bill is attached to its manual bill.'):'Nothing here.'}</div>`}`;
   }
-  if(acTab==='owing'){
+  if(tab==='owing'){
     const list=owing.filter(x=>has(x.c.name,x.c.phone,x.c.code));
-    body=`<div class="ac-bar"><input placeholder="Find a customer…" value="${noteEsc(acQ)}" oninput="acQ=this.value;render()" style="max-width:260px"><span class="muted" style="margin-left:auto">${list.length} customer${list.length===1?'':'s'} · ${fmt(sum(list,x=>x.owed))}</span></div>
+    body=`<div class="ac-bar"><input placeholder="Find a customer…" value="${noteEsc(acQ)}" oninput="acQ=this.value;render()" style="max-width:260px"><span class="muted" style="margin-left:auto">${list.length} customer${list.length===1?'':'s'} · ${figMoney(sum(list,x=>x.owed))}</span></div>
      ${list.length?`<div style="overflow-x:auto"><table class="tbl ac-tbl"><tr><th>Customer</th><th class="n">Outstanding</th><th>Oldest bill</th><th>Unpaid bills</th><th>Last reminded</th><th></th></tr>
       ${list.slice(0,400).map(({c,owed})=>{ const old=remindOldest(c), n=S.sales.filter(s=>s.customerId===c.id&&+s.balance>0.005&&!s.cancelled).length;
         return `<tr><td><a href="#" data-act="cust" data-id="${c.id}"><b>${noteEsc(c.name)}</b></a><div class="muted">${noteEsc(reach(c)||'no mobile or email')}</div></td>
@@ -34307,21 +34341,21 @@ function acctDesk(){
          <td style="white-space:nowrap;text-align:right"><button class="btn tape sm" data-act="recPay" data-id="${c.id}">Take payment</button> <button class="btn ghost sm" data-act="recRemind" data-id="${c.id}">Remind</button></td></tr>` }).join('')}</table></div>`
       :'<div class="ac-empty">Nobody owes anything.</div>'}`;
   }
-  if(acTab==='paid'){
+  if(tab==='paid'){
     const list=paid.filter(p=>has(p.no,p.voucher,C(p.customerId).name,p.method,p.ref));
     const wk=new Date(today); wk.setDate(wk.getDate()-6); const week=paid.filter(p=>p.date>=D(wk));
     body=`<div class="ac-bar"><input placeholder="Find a receipt, a customer…" value="${noteEsc(acQ)}" oninput="acQ=this.value;render()" style="max-width:260px">
-      <span class="muted" style="margin-left:auto">Today <b>${fmt(sum(paidToday,p=>p.amount))}</b> · last 7 days <b>${fmt(sum(week,p=>p.amount))}</b> · last 30 days <b>${fmt(sum(paid,p=>p.amount))}</b></span></div>
+      <span class="muted" style="margin-left:auto">Today <b>${figMoney(sum(paidToday,p=>p.amount))}</b> · last 7 days <b>${figMoney(sum(week,p=>p.amount))}</b> · last 30 days <b>${figMoney(sum(paid,p=>p.amount))}</b></span></div>
      ${list.length?`<div style="overflow-x:auto"><table class="tbl ac-tbl"><tr><th>Date</th><th>Receipt</th><th>Customer</th><th>How</th><th class="n">Amount</th><th>Against</th><th>Taken by</th></tr>
       ${list.slice(0,400).map(p=>`<tr><td>${p.date}${p.date===t0?' <span class="tag blue">today</span>':''}</td><td><b>${noteEsc(p.no)}</b><div class="muted">${noteEsc(p.voucher||'')}</div></td><td>${noteEsc(C(p.customerId).name)}</td>
         <td>${noteEsc(p.method)}${p.ref?`<div class="muted">${noteEsc(p.ref)}</div>`:''}</td><td class="n"><b>${fmt(p.amount)}</b></td>
         <td class="muted">${noteEsc((Array.isArray(p.against)?p.against.map(a=>a.no||a).join(', '):String(p.against||''))||(p.advance?'paid ahead':'oldest bills first'))}</td><td class="muted">${noteEsc(p.by||'')}</td></tr>`).join('')}</table></div>`
       :'<div class="ac-empty">No payments in the last 30 days.</div>'}`;
   }
-  if(acTab==='chqin'){
+  if(tab==='chqin'){
     const list=chIn.filter(c=>has(c.no,c.party,c.bank,c.amount));
     body=`<div class="ac-bar"><input placeholder="Find a cheque…" value="${noteEsc(acQ)}" oninput="acQ=this.value;render()" style="max-width:260px">
-      <span class="muted" style="margin-left:auto">${chIn.length} in hand · ${fmt(sum(chIn,c=>c.amount))} · <a href="#" data-view="chequesIn">all cheques in →</a></span></div>
+      <span class="muted" style="margin-left:auto">${chIn.length} in hand · ${figMoney(sum(chIn,c=>c.amount))} · <a href="#" data-view="chequesIn">all cheques in →</a></span></div>
      ${list.length?`<div style="overflow-x:auto"><table class="tbl ac-tbl"><tr><th>Cheque date</th><th>Cheque</th><th>From</th><th>Received</th><th class="n">Amount</th><th></th></tr>
       ${list.map(c=>{ const dd=CHQ_DAYS(c.date);
         return `<tr class="${dd<=0?'ac-wait':''}"><td>${c.date}<div>${dd>0?`<span class="tag warn">in ${dd}d</span>`:dd===0?'<span class="tag blue">bank it today</span>':`<span class="tag bad">${-dd}d late to bank</span>`}</div></td>
@@ -34329,12 +34363,12 @@ function acctDesk(){
          <td style="white-space:nowrap;text-align:right"><button class="btn ${dd<=0?'tape':'ghost'} sm" data-act="chqDeposit" data-no="${c.no}">Bank it</button> <button class="btn ghost sm" data-act="chqBounce" data-no="${c.no}" data-dir="RECEIVED">Bounced</button></td></tr>` }).join('')}</table></div>`
       :'<div class="ac-empty">No customer cheques in hand.</div>'}`;
   }
-  if(acTab==='chqout'){
+  if(tab==='chqout'){
     const list=chOut.filter(c=>has(c.no,c.payee,c.party,c.bank,c.amount));
     const perBank=S.banks.map(b=>{ const mine=chOut.filter(c=>c.bankId===b.id), wk=mine.filter(c=>CHQ_DAYS(c.date)<=7); return {b,held:bal(b.ac),owed:sum(mine,c=>c.amount),week:sum(wk,c=>c.amount),n:mine.length} }).filter(x=>x.n);
-    body=`${perBank.length?`<div class="ac-banks">${perBank.map(x=>`<div class="ac-bank ${x.held<x.week?'bad':''}"><b>${noteEsc(x.b.name)}</b><span>In the account <b>${fmt(x.held)}</b></span><span>To pass in 7 days <b>${fmt(x.week)}</b></span><span>All cheques out <b>${fmt(x.owed)}</b> · ${x.n}</span>${x.held<x.week?`<em>Short by ${fmt(x.week-x.held)} this week</em>`:''}</div>`).join('')}</div>`:''}
+    body=`${perBank.length&&figOk()?`<div class="ac-banks">${perBank.map(x=>`<div class="ac-bank ${x.held<x.week?'bad':''}"><b>${noteEsc(x.b.name)}</b><span>In the account <b>${fmt(x.held)}</b></span><span>To pass in 7 days <b>${fmt(x.week)}</b></span><span>All cheques out <b>${fmt(x.owed)}</b> · ${x.n}</span>${x.held<x.week?`<em>Short by ${fmt(x.week-x.held)} this week</em>`:''}</div>`).join('')}</div>`:''}
      <div class="ac-bar"><input placeholder="Find a cheque…" value="${noteEsc(acQ)}" oninput="acQ=this.value;render()" style="max-width:260px">
-      <span class="muted" style="margin-left:auto">${chOut.length} to pass · ${fmt(sum(chOut,c=>c.amount))} · <a href="#" data-view="chequesOut">all cheques out →</a></span></div>
+      <span class="muted" style="margin-left:auto">${chOut.length} to pass · ${figMoney(sum(chOut,c=>c.amount))} · <a href="#" data-view="chequesOut">all cheques out →</a></span></div>
      ${list.length?`<div style="overflow-x:auto"><table class="tbl ac-tbl"><tr><th>Cheque date</th><th>Cheque</th><th>To</th><th>Account</th><th class="n">Amount</th><th></th></tr>
       ${list.map(c=>{ const dd=CHQ_DAYS(c.date);
         return `<tr class="${dd<=0?'ac-wait':''}"><td>${c.date}<div>${dd>0?`<span class="tag ${dd<=7?'warn':''}">in ${dd}d</span>`:dd===0?'<span class="tag blue">today</span>':`<span class="tag bad">${-dd}d ago</span>`}</div></td>
@@ -34342,13 +34376,17 @@ function acctDesk(){
          <td style="white-space:nowrap;text-align:right">${c.status==='PRINTED'||dd<=0?`<button class="btn tape sm" data-act="chqSet" data-no="${c.no}" data-dir="ISSUED" data-st="CLEARED">Passed</button> `:''}<button class="btn ghost sm" data-act="chqBounce" data-no="${c.no}" data-dir="ISSUED">Bounced</button></td></tr>` }).join('')}</table></div>`
       :'<div class="ac-empty">None of our cheques are waiting to pass.</div>'}`;
   }
+  if(only) return `<h1>${only==='bills'?'Credit bills to attach':'Cheques to pass'}</h1>
+   ${only==='bills'?`<div class="muted" style="margin:-4px 0 10px">Every credit bill has a manual bill in the book. Pin the printed one to it, then press <b>Mark attached</b>.</div>`:figBar()}
+   <div class="card">${body}</div>`;
   return `<h1>Accounts desk</h1>
+   ${figBar()}
    <div class="ac-tiles">
-    ${tile('bills','Credit bills to attach',wait.length,wait.length?`oldest ${days(wait.slice().sort((a,b)=>String(a.date).localeCompare(String(b.date)))[0].date)} day(s) · ${fmt(sum(wait,s=>s.total))}`:'all attached',wait.length>0)}
-    ${tile('owing','Customer outstanding',fmt(sum(owing,x=>x.owed)),`${owing.length} customer${owing.length===1?'':'s'}`)}
-    ${tile('paid','Payments received today',fmt(sum(paidToday,p=>p.amount)),`${paidToday.length} receipt${paidToday.length===1?'':'s'}`)}
-    ${tile('chqin','Cheques to bank',chIn.length,inDue.length?`${inDue.length} due now · ${fmt(sum(inDue,c=>c.amount))}`:`${fmt(sum(chIn,c=>c.amount))} in hand`,inDue.length>0)}
-    ${tile('chqout','Cheques to pass',chOut.length,outWeek.length?`${fmt(sum(outWeek,c=>c.amount))} within 7 days`:'none this week',false)}
+    ${tile('owing','Customer outstanding',figMoney(sum(owing,x=>x.owed)),`${owing.length} customer${owing.length===1?'':'s'}`)}
+    ${tile('paid','Payments received today',figMoney(sum(paidToday,p=>p.amount)),`${paidToday.length} receipt${paidToday.length===1?'':'s'}`)}
+    ${tile('chqin','Cheques to bank',chIn.length,inDue.length?`${inDue.length} due now`:'none due now',inDue.length>0)}
+    <button class="ac-tile ${wait.length?'bad':''}" data-view="acbills"><span>Credit bills to attach →</span><b>${wait.length}</b><small>${wait.length?'on their own page':'all attached'}</small></button>
+    <button class="ac-tile" data-view="acchq"><span>Cheques to pass →</span><b>${chOut.length}</b><small>${outWeek.length?outWeek.length+' within 7 days':'none this week'}</small></button>
    </div>
    <div class="card">${body}</div>`;
 }
@@ -37295,6 +37333,7 @@ document.addEventListener('click',e=>{
     recGo:()=>{recSel=+a.dataset.id; go('receipts')},
     recPick:()=>{ recSel=+a.dataset.id; recQ=''; render(); try{ (document.getElementById('main')||document.scrollingElement).scrollTo({top:0,behavior:'smooth'}); window.scrollTo({top:0,behavior:'smooth'}) }catch(e){} },
     recBack:()=>{recSel=null;recQ='';render()},
+    figAsk:()=>figAsk(),
     acTab:()=>{ acTab=a.dataset.t; acQ=''; render() }, acShow:()=>{ acShow=a.dataset.t; render() }, acAttach:()=>acAttach(a.dataset.no,true), acUndo:()=>acAttach(a.dataset.no,false),
     recPay:()=>custPayModal(+a.dataset.id),
     recVoucher:()=>{const rv=S.payments.find(x=>x.no===a.dataset.no); receiptVoucher(rv)},
