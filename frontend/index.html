@@ -3329,6 +3329,8 @@ tr.es-now td{font-weight:700;background:rgba(240,168,30,.12)}
 .ac-tile.on{border-color:var(--ink);box-shadow:inset 0 -3px 0 var(--ink)}.ac-tile.bad b{color:var(--rust,#B3261E)}
 .ac-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
 .ac-tbl tr.ac-wait td:first-child{box-shadow:inset 3px 0 0 var(--chip-yellow,#e0a100)}
+.ac-h{margin:0 0 10px;font-size:17px}.ac-h .muted{font-size:12.5px;font-weight:400}
+.ac-sumline{margin:0 0 10px;font-size:14px}
 .ac-empty{padding:30px 10px;text-align:center;color:var(--steel)}
 .ac-banks{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:12px}
 .ac-bank{border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:2px;font-size:13px}
@@ -6542,6 +6544,7 @@ function completeSale({lines,customerId,billDisc=0,pays,date=D(today),by=S.user.
   inv.lines.forEach(l=>{ if(isOpenLine(l)) return; const pp=P(l.pid);
     if(pp.stock<=pp.min&&pp.stock+l.qty>pp.min) notify('stock',`${pp.name} is down to ${fq(pp.stock)} ${pp.unit}`,'inventory') });
   if(overLimit) notify('warn',`${c.name} was let past their credit limit`,'customers');
+  if(total>0&&credit>0.005&&String(date)>=acFrom()) notify('money',`Credit bill ${inv.no} — ${c.name} · ${fmt(total)}: attach it to the manual bill`,'acctdesk',{forDesk:true});
   if(lg&&lg.by){ inv.listBy=lg.by; if(lg.ap) lg.ap.used=inv.no; if(S.pos&&S.pos.listOk&&S.pos.listOk.cid===customerId) delete S.pos.listOk;
     try{ logTrail('other',`${inv.no} billed to ${C(customerId).name} (${listName(C(customerId)).toLowerCase()}) — allowed by ${lg.by}`,{ref:inv.no,amount:inv.total}) }catch(e){} }
   // cash handed back for goods returned (not taken off an account)
@@ -13383,6 +13386,12 @@ function actionItems(){
       acts:may?[`<input class="act-note" id="apn-${esA(a.id)}" placeholder="Note (optional)">`,actBtn('apOk','Approve',id,'tape'),actBtn('apNo','Turn down',id)]
         :[`<span class="muted" style="font-size:12.5px">Waiting for the owner to decide</span>`]});
   }
+  /* the accounts desk: what is waiting on the accountant (3 Dec 2026) */
+  if(typeof acIsDesk==='function'&&acIsDesk()){ const n=acNeeds(), go1=(t,l)=>actBtn('acTab',l,`data-t="${t}" data-go="1"`,'tape');
+    if(n.bills.length) push({cat:'approve',view:'acctdesk',pri:2,key:'acb'+n.bills.length,when:n.bills[0].date,tag:'Accounts',title:`${n.bills.length} credit bill${n.bills.length===1?'':'s'} to attach to the manual bill`,sub:n.bills.slice(0,5).map(s=>s.no).join(' · ')+(n.bills.length>5?' …':''),acts:[go1('bills','Open them')]});
+    if(n.req.length) push({cat:'approve',view:'acctdesk',pri:1,key:'acr'+n.req.length,when:n.req[0].date,tag:'Accounts',title:`${n.req.length} new supplier payment request${n.req.length===1?'':'s'} to check`,sub:n.req.slice(0,4).map(r=>(SU(r.sid)||{}).name||'Supplier').join(' · '),acts:[go1('req','Open them')]});
+    if(n.dep.length) push({cat:'approve',view:'acctdesk',pri:1,key:'acd'+n.dep.length,when:n.dep[0].date,tag:'Accounts',title:`${n.dep.length} cheque${n.dep.length===1?'':'s'} to deposit — dated today or before`,sub:n.dep.slice(0,4).map(c=>c.no+' '+fmt(c.amount)).join(' · '),acts:[go1('chqin','Open them')]});
+    if(n.pass.length) push({cat:'approve',view:'acctdesk',pri:1,key:'acp'+n.pass.length,when:n.pass[0].date,tag:'Accounts',title:`${n.pass.length} of our cheque${n.pass.length===1?'':'s'} to pass — dated today or before`,sub:n.pass.slice(0,4).map(c=>c.no+' '+fmt(c.amount)).join(' · '),acts:[go1('chqout','Open them')]}) }
   /* counts and adjustments sent from staff phones, one line per person */
   if(featOn('stockphone')&&typeof phonePending==='function'&&canApprove()){ const by={}; phonePending().filter(e=>!phoneAsked(e)).forEach(e=>{ (by[e.by]=by[e.by]||[]).push(e) });
     Object.entries(by).forEach(([who,es])=>push({cat:'approve',view:'stocktake',pri:2,key:'stk'+who,decide:true,who,when:es[0].at,tag:'Stock',
@@ -14806,7 +14815,7 @@ const views=[
  ['grp','Customers'],['customers','Customers','F8'],['receipts','Take a payment','F7'],['dues','Credit follow-up'],['plans','Easy payments'],['trades','Tradesmen'],['tenders','Quotations & tenders'],['jobs','Repairs & warranty'],['feedback','Customer feedback'],
  ['grp','Suppliers & buying'],['suppliers','Suppliers','F12'],['orders','Supplier orders'],['purchases','Purchases'],['payreqs','Supplier payments'],['purchasing','Purchasing & cash plan'],['damages','Damage returns'],['supstock','Who is reading the stock'],
  ['grp','Stock'],['products','Products'],['stock','Stock on hand'],['ledger','Stock ledger'],['stocktake','Stock take'],['labels','Barcode labels','F11'],['shelf','Product pictures (tablet)'],
- ['grp','Cash & banking'],['acctdesk','Accounts desk'],['acbills','Credit bills to attach'],['acchq','Cheques to pass'],['counter','Open & close'],['cashup','Day book'],['cashbank','Cash & bank'],['petty','Petty cash'],['expenses','Expenses'],['chequesIn','Cheques in'],['chequesOut','Cheques out'],['chqbooks','Cheque books'],['accounting','Accounting'],
+ ['grp','Cash & banking'],['acctdesk','Accounts desk'],['counter','Open & close'],['cashup','Day book'],['cashbank','Cash & bank'],['petty','Petty cash'],['expenses','Expenses'],['chequesIn','Cheques in'],['chequesOut','Cheques out'],['chqbooks','Cheque books'],['accounting','Accounting'],
  ['grp','Staff'],['payroll','Attendance & pay','F9'],['empsum','Employee summary'],['leave','Leave'],['users','Users & permissions'],
  ['grp','Online store'],['site','Online store'],['weborders','Online orders'],['webproducts','Online products'],['social','Social'],
  ['grp','Reports'],['reports','Reports'],['everything','Everything'],['trail','The trail'],['syslog','System log'],['ai','AI support'],
@@ -14877,7 +14886,7 @@ const SECTIONS = {
   Suppliers: ['suppliers', 'orders', 'payreqs', 'purchases', 'purchasing'],
   Stock: ['products', 'stock', 'ledger', 'inventory', 'stocktake', 'labels', 'cameras'],
   Online: ['weborders', 'webproducts', 'shopmanage', 'site', 'social'],
-  Money: ['acctdesk', 'acbills', 'acchq', 'cashbank', 'chequesIn', 'chequesOut', 'chqbooks', 'petty', 'expenses', 'accounting'],
+  Money: ['acctdesk', 'cashbank', 'chequesIn', 'chequesOut', 'chqbooks', 'petty', 'expenses', 'accounting'],
   People: ['leave', 'approvals', 'payroll', 'users'],
   Out: ['trail', 'syslog', 'messages', 'reports', 'printq'],
   System: ['settings']
@@ -14944,7 +14953,6 @@ function allowed(v){
   if(v === 'actions') return true;
   if(v === 'leave') return true;            // everybody asks for their own days off
   if(v === 'petty') return String(S.user.role||'').toLowerCase()!=='salesman'||(S.petty||[]).some(p=>p.status==='open'&&p.who===S.user.name);   // Sales staff: only while holding some            // the counter hands it out; whoever holds some puts in what they spent
-  if(v === 'acbills'||v === 'acchq') return allowed('acctdesk');   // two parts of the Accounts desk, on pages of their own
   if(v === 'acctdesk'){ if(allowed('accounting')) return true }   // the accountant's page: whoever keeps the accounts, or a role given the page itself
   if(v === 'dues') return allowed('customers');
   if(v === 'hire') return allowed('pos');
@@ -15188,7 +15196,7 @@ function renderNav(){
       items.map(v=>v[0]==='grp'
         ? `<div class="grp ${folded.has(v[1])?'fold':''}" data-act="navFold" data-g="${escM(v[1])}" title="${folded.has(v[1])?'Open':'Fold away'} ${escM(v[1])}"><span>${v[1]}</span><i>${v[1]}</i><em class="gn">${grpCount[v[1]]||''}</em><b class="gch">▾</b></div>`
         : `<button class="${navOn(v[0])?'on':''} ${folded.has(grpOf[v[0]])?'hid':''}" data-view="${v[0]}" data-g="${escM(grpOf[v[0]]||'')}" title="${v[1]}">
-            <i class="ic">${icon(v[0])}</i><span>${v[1]}</span>${v[2]?`<em class="k">${v[2]}</em>`:''}${v[0]==='actions'&&inboxBadge()?`<i class="nbadge">${inboxBadge()}</i>`:''}${v[0]==='approvals'&&(apMine().length+decisionsWaiting().length)?`<i class="nbadge">${apMine().length+decisionsWaiting().length}</i>`:''}${v[0]==='payreqs'&&payReqNew()?`<i class="nbadge">${payReqNew()}</i>`:''}${v[0]==='issues'&&typeof storeToIssue==='function'&&storeToIssue()?`<i class="nbadge">${storeToIssue()}</i>`:''}${v[0]==='updates'&&updatesUnseen()?`<i class="nbadge">${updatesUnseen()}</i>`:''}<i class="tip">${v[1]}${v[2]?' · '+v[2]:''}</i></button>`).join('')
+            <i class="ic">${icon(v[0])}</i><span>${v[1]}</span>${v[2]?`<em class="k">${v[2]}</em>`:''}${v[0]==='actions'&&inboxBadge()?`<i class="nbadge">${inboxBadge()}</i>`:''}${v[0]==='acctdesk'&&acIsDesk()&&acNeeds().n?`<i class="nbadge">${acNeeds().n}</i>`:''}${v[0]==='approvals'&&(apMine().length+decisionsWaiting().length)?`<i class="nbadge">${apMine().length+decisionsWaiting().length}</i>`:''}${v[0]==='payreqs'&&payReqNew()?`<i class="nbadge">${payReqNew()}</i>`:''}${v[0]==='issues'&&typeof storeToIssue==='function'&&storeToIssue()?`<i class="nbadge">${storeToIssue()}</i>`:''}${v[0]==='updates'&&updatesUnseen()?`<i class="nbadge">${updatesUnseen()}</i>`:''}<i class="tip">${v[1]}${v[2]?' · '+v[2]:''}</i></button>`).join('')
       +`</div>
        <div class="navfooter">
          <div class="navfoot-actions">
@@ -15210,7 +15218,7 @@ function renderNav(){
     : items.map(v=>v[0]==='grp'
         ? `<div class="grp"><span>${v[1]}</span></div>`
         : `<button class="${navOn(v[0])?'on':''}" data-view="${v[0]}" title="${v[1]}${v[2]?' · '+v[2]:''}">
-            ${icon(v[0])}<span>${v[1]}</span>${v[0]==='actions'&&inboxBadge()?`<i class="nbadge">${inboxBadge()}</i>`:''}${v[0]==='approvals'&&(apMine().length+decisionsWaiting().length)?`<i class="nbadge">${apMine().length+decisionsWaiting().length}</i>`:''}${v[0]==='payreqs'&&payReqNew()?`<i class="nbadge">${payReqNew()}</i>`:''}${v[0]==='issues'&&typeof storeToIssue==='function'&&storeToIssue()?`<i class="nbadge">${storeToIssue()}</i>`:''}${v[0]==='updates'&&updatesUnseen()?`<i class="nbadge">${updatesUnseen()}</i>`:''}</button>`).join('');
+            ${icon(v[0])}<span>${v[1]}</span>${v[0]==='actions'&&inboxBadge()?`<i class="nbadge">${inboxBadge()}</i>`:''}${v[0]==='acctdesk'&&acIsDesk()&&acNeeds().n?`<i class="nbadge">${acNeeds().n}</i>`:''}${v[0]==='approvals'&&(apMine().length+decisionsWaiting().length)?`<i class="nbadge">${apMine().length+decisionsWaiting().length}</i>`:''}${v[0]==='payreqs'&&payReqNew()?`<i class="nbadge">${payReqNew()}</i>`:''}${v[0]==='issues'&&typeof storeToIssue==='function'&&storeToIssue()?`<i class="nbadge">${storeToIssue()}</i>`:''}${v[0]==='updates'&&updatesUnseen()?`<i class="nbadge">${updatesUnseen()}</i>`:''}</button>`).join('');
   $('#hdr').innerHTML=`${S.user.name}, ${S.user.role.toLowerCase()} &nbsp;|&nbsp; till ${S.terminal}, drawer open since ${S.drawer.opened}<br>${today.toDateString()}`;
   drawBell();
   const list=$('#nav .navlist');
@@ -15277,7 +15285,7 @@ function notify(kind,text,view,opts){
   document.querySelectorAll('.bell').forEach(b=>{ b.classList.remove('ring'); void b.offsetWidth; b.classList.add('ring') });
 }
 const NKIND={order:'📦',money:'₨',cheque:'🧾',stock:'📉',people:'👤',warn:'⚠',approval:'✅'};
-const notifMine=(n)=>!(n.forUser&&n.forUser!==(S.user||{}).name)&&!(n.forApprovers&&typeof canApprove==='function'&&!canApprove());
+const notifMine=(n)=>!(n.forDesk&&!(typeof acIsDesk==='function'&&acIsDesk()))&&!(n.forUser&&n.forUser!==(S.user||{}).name)&&!(n.forApprovers&&typeof canApprove==='function'&&!canApprove());
 /* The answer to something sent for approval, put in front of the person who asked (3 Nov 2026): when their
    till hears of it — straight away on the same till, or when the books come in from another — a card says
    Approved or Turned down, with the note, until they close it. Each answer is shown once per person. */
@@ -15650,7 +15658,7 @@ function renderNow(){
   const sameView = _lastRenderView === S.view;
   const keepMainScroll = (sameView && mn) ? mn.scrollTop : 0;
   _lastRenderView = S.view;
-  const r={shelf:shelfPage,home:homePage,cashbank:cashBankPage,counter:counterPage,syslog:sysLog,printq,cameras,everything,actions:inbox,returns:returnsPage,leave:leavePage,chqbooks:chqBooksPage,petty:pettyPage,dues:duesPage,acctdesk:()=>acctDesk(),acbills:()=>acctDesk('bills'),acchq:()=>acctDesk('chqout'),hire:hirePage,plans:plansPage,dlv:dlvPage,trades:tradesPage,billdesign,shopmanage:site,cashup,ai,updates,recall,stocktake:stockTake,collect:collectPage,serials,damages,jobs,supstock,dashboard,pos:()=>({quick:posQuick,classic:posClassic,phone:posPhone}[tillNow()]||pos)(),bills,docs,receipts,weborders:site,site,webproducts:webProducts,tenders,products:()=>{invTab='products';return inventory()},stock:()=>{invTab='stock';return inventory()},ledger:()=>{invTab='ledger';return inventory()},vouchers:()=>(typeof vouchers==='function'?vouchers():''),transfers:()=>(typeof transfers==='function'?transfers():''),issues:()=>(typeof storeIssues==='function'?storeIssues():''),approvals:()=>{ inTab=apTab==='done'?'history':'decide'; return inbox() },feedback:feedbackPage,startup:startupScreen,customers,suppliers,orders,inventory,labels,purchases,purchasing,payreqs,chequesIn,chequesOut,expenses,accounting,payroll,users,messages,social,reports,settings,trail}[S.view];
+  const r={shelf:shelfPage,home:homePage,cashbank:cashBankPage,counter:counterPage,syslog:sysLog,printq,cameras,everything,actions:inbox,returns:returnsPage,leave:leavePage,chqbooks:chqBooksPage,petty:pettyPage,dues:duesPage,acctdesk:acctDesk,hire:hirePage,plans:plansPage,dlv:dlvPage,trades:tradesPage,billdesign,shopmanage:site,cashup,ai,updates,recall,stocktake:stockTake,collect:collectPage,serials,damages,jobs,supstock,dashboard,pos:()=>({quick:posQuick,classic:posClassic,phone:posPhone}[tillNow()]||pos)(),bills,docs,receipts,weborders:site,site,webproducts:webProducts,tenders,products:()=>{invTab='products';return inventory()},stock:()=>{invTab='stock';return inventory()},ledger:()=>{invTab='ledger';return inventory()},vouchers:()=>(typeof vouchers==='function'?vouchers():''),transfers:()=>(typeof transfers==='function'?transfers():''),issues:()=>(typeof storeIssues==='function'?storeIssues():''),approvals:()=>{ inTab=apTab==='done'?'history':'decide'; return inbox() },feedback:feedbackPage,startup:startupScreen,customers,suppliers,orders,inventory,labels,purchases,purchasing,payreqs,chequesIn,chequesOut,expenses,accounting,payroll,users,messages,social,reports,settings,trail}[S.view];
   if(mn && typeof r === 'function'){
     const sn0=mn.querySelector('.subnav'), snTop=sn0&&sameView?sn0.scrollTop:0;   // the section list keeps where it was scrolled to
     /* the box being typed in keeps its place: a redraw from elsewhere (another tab saving, the books coming in)
@@ -18897,6 +18905,7 @@ function landingView(){
   // once for everybody: the new Home page is where the system opens (the owner asked for it); Settings can change it again
   { const p=prefs(); if(!p.homeV1){ p.homeV1=true; p.start='home'; const u=S.users.find(x=>x.name===S.user.name); if(u) u.prefs={...p} } }
   const s=pref('start');
+  if((s==='home'||!s)&&/account/i.test(String(S.user.role||''))&&!payBoss()&&allowed('acctdesk')) return 'acctdesk';   // the accountant's main page (3 Dec 2026), unless they chose another in Settings
   if(allowed(s)) return s;
   return allowed('dashboard') ? 'dashboard' : (allowed('pos') ? 'pos' : 'products');
 }
@@ -34262,7 +34271,7 @@ function duCatChips(owingAll) {
    · Payments received · Cheques to bank · Cheques to pass (our own, with what each account holds).
    Nothing here is a new record of money: the buttons are the ones on the pages those things live on.
    ===================================================================================================== */
-let acTab='owing', acShow='wait', acQ='';
+let acTab='bills', acShow='wait', acQ='';
 /* 3 Dec 2026, the owner asked: the day's sales, the profit, the total customers owe, what the banks hold — these
    are for the admins. Anyone else (the accounts desk too) asks, an admin says yes, and they are open to that
    person for half an hour; after that it is asked again. The single rows they work on stay as they are. */
@@ -34306,11 +34315,43 @@ function acAttach(no,on){
   persist(true); render(); toast(on?`${no} — attached`:`${no} — not attached again`,'ok');
 }
 function acSetFrom(v){ if(!payBoss()) return; if(!/^\d{4}-\d\d-\d\d$/.test(v)) return; S.acct={...(S.acct||{}),from:v}; persist(true); render() }
-function acctDesk(only){
-  const tab=only||(["bills","chqout"].includes(acTab)?"owing":acTab);
+/* Cheques are looked at by the date written on them (3 Dec 2026, the owner asked): a cheque dated today reaches
+   the bank tomorrow, so the accountant picks a date and sees exactly the cheques of that date and what they come to. */
+let acDay={chqin:'due',chqout:'due'};
+const acDayOf=(n)=>{ const d=new Date(today); d.setDate(d.getDate()+n); return D(d) };
+const acDayHit=(k,date)=>{ const f=acDay[k]||'due', t=D(today), d=String(date||'');
+  return f==='all'?true:f==='due'?d<=t:f==='tom'?d===acDayOf(1):f==='week'?(d>t&&d<=acDayOf(7)):d===f };
+const acDayWord=(k)=>{ const f=acDay[k]||'due'; return f==='all'?'all dates':f==='due'?'dated today or before':f==='tom'?'dated tomorrow':f==='week'?'dated in the next 7 days':'dated '+f };
+function acDayBar(k){
+  const f=acDay[k]||'due', chip=(v,l)=>`<button class="${f===v?'on':''}" data-act="acDay" data-k="${k}" data-v="${v}">${l}</button>`;
+  return `<div class="tabs" style="margin:0">${chip('due','Up to today')}${chip('tom','Tomorrow')}${chip('week','Next 7 days')}${chip('all','All')}</div>
+   <label class="muted" style="display:flex;align-items:center;gap:6px">or one date <input type="date" value="${/^\d{4}-/.test(f)?f:''}" onchange="if(this.value){acDay['${k}']=this.value;render()}" style="width:auto"></label>`;
+}
+/* what is waiting on the accountant: the number on the menu row, the lines in the Action Centre, the bell */
+function acNeeds(){
+  const t=D(today), bills=acWaiting(), req=typeof payReqs==='function'?payReqs().filter(r=>r.status==='sent'):[], dep=acChqIn().filter(c=>String(c.date)<=t), pass=acChqOut().filter(c=>String(c.date)<=t);
+  return {bills,req,dep,pass,n:bills.length+req.length+dep.length+pass.length};
+}
+const acIsDesk=()=>!!(S.user&&S.user.name&&allowed('acctdesk')&&!payBoss());   // the people the desk is for; an admin has the whole shop to look at
+function acNudge(){
+  if(!acIsDesk()) return;
+  const n=acNeeds(), key='acNudge:'+S.user.name, sig=[D(today),n.bills.length,n.req.length,n.dep.length,n.pass.length].join('|');
+  let was=''; try{ was=localStorage.getItem(key)||'' }catch(e){}
+  if(was===sig) return; try{ localStorage.setItem(key,sig) }catch(e){}
+  const w=was.split('|'), sameDay=w[0]===D(today), more=!sameDay||[n.bills.length,n.req.length,n.dep.length,n.pass.length].some((v,i)=>v>(+w[i+1]||0));
+  if(!n.n||!more) return;
+  const parts=[n.bills.length&&`${n.bills.length} credit bill${n.bills.length===1?'':'s'} to attach`,n.req.length&&`${n.req.length} supplier payment request${n.req.length===1?'':'s'}`,
+    n.dep.length&&`${n.dep.length} cheque${n.dep.length===1?'':'s'} to deposit`,n.pass.length&&`${n.pass.length} cheque${n.pass.length===1?'':'s'} to pass`].filter(Boolean);
+  notify('money','Accounts desk: '+parts.join(' · '),'acctdesk',{forUser:S.user.name});
+}
+setTimeout(()=>{ try{ if(window.S&&S.user) acNudge() }catch(e){} },9000);
+setInterval(()=>{ try{ if(window.S&&S.user) acNudge() }catch(e){} },120000);
+function acctDesk(){
+  const tab=acTab;
   const bills=acBills(), wait=bills.filter(s=>!s.attached), owing=acOwing(), chIn=acChqIn(), chOut=acChqOut(), paid=acPaid(30);
   const sum=(a,f)=>a.reduce((x,y)=>x+(+f(y)||0),0), t0=D(today);
-  const paidToday=paid.filter(p=>p.date===t0), inDue=chIn.filter(c=>CHQ_DAYS(c.date)<=0), outWeek=chOut.filter(c=>CHQ_DAYS(c.date)<=7);
+  const paidToday=paid.filter(p=>p.date===t0), inDue=chIn.filter(c=>String(c.date)<=t0), outDue=chOut.filter(c=>String(c.date)<=t0);
+  const reqs=typeof payReqOpen==='function'?payReqOpen():[], reqNew=reqs.filter(r=>r.status==='sent');
   const tile=(k,l,v,sub,bad)=>`<button class="ac-tile ${tab===k?'on':''} ${bad?'bad':''}" data-act="acTab" data-t="${k}"><span>${l}</span><b>${v}</b><small>${sub}</small></button>`;
   const q=acQ.trim().toLowerCase(), has=(...xs)=>!q||xs.some(x=>String(x||'').toLowerCase().includes(q));
   const days=(d)=>Math.max(0,Math.round((today-new Date(d))/864e5));
@@ -34318,8 +34359,9 @@ function acctDesk(only){
   if(tab==='bills'){
     const list=(acShow==='wait'?wait:acShow==='done'?bills.filter(s=>s.attached):bills).filter(s=>has(s.no,C(s.customerId).name,s.by))
       .sort((a,b)=>acShow==='wait'?String(a.date).localeCompare(String(b.date))||String(a.no).localeCompare(String(b.no)):String(b.date).localeCompare(String(a.date))||String(b.no).localeCompare(String(a.no)));
-    body=`<div class="ac-bar"><div class="tabs" style="margin:0">${[['wait',`To attach (${wait.length})`],['done',`Attached (${bills.length-wait.length})`],['all','All']].map(t=>`<button class="${acShow===t[0]?'on':''}" data-act="acShow" data-t="${t[0]}">${t[1]}</button>`).join('')}</div>
-      <input placeholder="Find a bill, a customer…" value="${noteEsc(acQ)}" oninput="acQ=this.value;render()" style="max-width:260px">
+    body=`<h2 class="ac-h">Credit bills <span class="muted">— pin the printed bill to the manual bill, then press Mark attached</span></h2>
+     <div class="ac-bar"><div class="tabs" style="margin:0">${[['wait',`To attach (${wait.length})`],['done',`Attached (${bills.length-wait.length})`],['all','All']].map(t=>`<button class="${acShow===t[0]?'on':''}" data-act="acShow" data-t="${t[0]}">${t[1]}</button>`).join('')}</div>
+      <input id="acQ" placeholder="Find a bill, a customer…" value="${noteEsc(acQ)}" oninput="acQ=this.value;render()" style="max-width:260px">
       <span class="muted" style="margin-left:auto">Credit bills from ${payBoss()?`<input type="date" value="${acFrom()}" onchange="acSetFrom(this.value)" style="width:auto;display:inline-block">`:`<b>${acFrom()}</b>`}</span></div>
      ${list.length?`<div style="overflow-x:auto"><table class="tbl ac-tbl"><tr><th>Date</th><th>Bill</th><th>Customer</th><th class="n">Bill total</th><th class="n">Still owing</th><th>Billed by</th><th>Manual bill</th></tr>
       ${list.slice(0,400).map(s=>{ const c=C(s.customerId), d=days(s.date);
@@ -34330,9 +34372,22 @@ function acctDesk(only){
            :`<button class="btn tape sm" data-act="acAttach" data-no="${s.no}" title="The printed bill is pinned to the manual bill">📎 Mark attached</button>`}</td></tr>` }).join('')}</table></div>${list.length>400?`<div class="muted">Showing the first 400 of ${list.length} — use the search.</div>`:''}`
       :`<div class="ac-empty">${acShow==='wait'?(q?'Nothing matches.':'✓ Every credit bill is attached to its manual bill.'):'Nothing here.'}</div>`}`;
   }
+  if(tab==='req'){
+    const list=reqs.filter(r=>has((SU(r.sid)||{}).name,r.date,r.status)).slice().sort((a,b)=>(a.status==='sent'?0:1)-(b.status==='sent'?0:1)||String(a.date||'').localeCompare(String(b.date||'')));
+    body=`<h2 class="ac-h">Supplier payment requests <span class="muted">— what suppliers have asked for, and payments being prepared</span></h2>
+     <div class="ac-bar"><input id="acQ" placeholder="Find a supplier…" value="${noteEsc(acQ)}" oninput="acQ=this.value;render()" style="max-width:260px">
+      <span class="muted" style="margin-left:auto">${reqNew.length} new · ${reqs.length} open · <a href="#" data-view="payreqs">all supplier payments →</a></span></div>
+     ${list.length?`<div style="overflow-x:auto"><table class="tbl ac-tbl"><tr><th>Asked</th><th>Supplier</th><th>Bills</th><th class="n">Amount</th><th>Where it is</th><th></th></tr>
+      ${list.map(r=>{ const sp=SU(r.sid), f=PR_FLOW[r.status]||{}, d=days(r.date);
+        return `<tr class="${r.status==='sent'?'ac-wait':''}"><td>${noteEsc(r.date||'')}${d>0?`<div class="muted">${d} day${d===1?'':'s'} ago</div>`:''}</td><td><b>${noteEsc(sp?sp.name:'Supplier')}</b></td><td>${(r.lines||[]).length}</td>
+         <td class="n"><b>${fmt(prAmt(r))}</b></td><td><span class="tag ${f.tag||''}">${noteEsc(f.label||r.status)}</span>${r.status==='sent'?' <span class="tag warn">new — check the bills</span>':''}</td>
+         <td style="text-align:right"><button class="btn ${r.status==='sent'?'tape':'ghost'} sm" data-act="acReq" data-id="${r.id}">Open it</button></td></tr>` }).join('')}</table></div>`
+      :'<div class="ac-empty">No supplier is waiting on a payment request.</div>'}`;
+  }
   if(tab==='owing'){
     const list=owing.filter(x=>has(x.c.name,x.c.phone,x.c.code));
-    body=`<div class="ac-bar"><input placeholder="Find a customer…" value="${noteEsc(acQ)}" oninput="acQ=this.value;render()" style="max-width:260px"><span class="muted" style="margin-left:auto">${list.length} customer${list.length===1?'':'s'} · ${figMoney(sum(list,x=>x.owed))}</span></div>
+    body=`<h2 class="ac-h">Customer outstanding</h2>
+     <div class="ac-bar"><input id="acQ" placeholder="Find a customer…" value="${noteEsc(acQ)}" oninput="acQ=this.value;render()" style="max-width:260px"><span class="muted" style="margin-left:auto">${list.length} customer${list.length===1?'':'s'} · ${figMoney(sum(list,x=>x.owed))}</span></div>
      ${list.length?`<div style="overflow-x:auto"><table class="tbl ac-tbl"><tr><th>Customer</th><th class="n">Outstanding</th><th>Oldest bill</th><th>Unpaid bills</th><th>Last reminded</th><th></th></tr>
       ${list.slice(0,400).map(({c,owed})=>{ const old=remindOldest(c), n=S.sales.filter(s=>s.customerId===c.id&&+s.balance>0.005&&!s.cancelled).length;
         return `<tr><td><a href="#" data-act="cust" data-id="${c.id}"><b>${noteEsc(c.name)}</b></a><div class="muted">${noteEsc(reach(c)||'no mobile or email')}</div></td>
@@ -34344,7 +34399,8 @@ function acctDesk(only){
   if(tab==='paid'){
     const list=paid.filter(p=>has(p.no,p.voucher,C(p.customerId).name,p.method,p.ref));
     const wk=new Date(today); wk.setDate(wk.getDate()-6); const week=paid.filter(p=>p.date>=D(wk));
-    body=`<div class="ac-bar"><input placeholder="Find a receipt, a customer…" value="${noteEsc(acQ)}" oninput="acQ=this.value;render()" style="max-width:260px">
+    body=`<h2 class="ac-h">Payments received <span class="muted">— the last 30 days</span></h2>
+     <div class="ac-bar"><input id="acQ" placeholder="Find a receipt, a customer…" value="${noteEsc(acQ)}" oninput="acQ=this.value;render()" style="max-width:260px">
       <span class="muted" style="margin-left:auto">Today <b>${figMoney(sum(paidToday,p=>p.amount))}</b> · last 7 days <b>${figMoney(sum(week,p=>p.amount))}</b> · last 30 days <b>${figMoney(sum(paid,p=>p.amount))}</b></span></div>
      ${list.length?`<div style="overflow-x:auto"><table class="tbl ac-tbl"><tr><th>Date</th><th>Receipt</th><th>Customer</th><th>How</th><th class="n">Amount</th><th>Against</th><th>Taken by</th></tr>
       ${list.slice(0,400).map(p=>`<tr><td>${p.date}${p.date===t0?' <span class="tag blue">today</span>':''}</td><td><b>${noteEsc(p.no)}</b><div class="muted">${noteEsc(p.voucher||'')}</div></td><td>${noteEsc(C(p.customerId).name)}</td>
@@ -34353,40 +34409,40 @@ function acctDesk(only){
       :'<div class="ac-empty">No payments in the last 30 days.</div>'}`;
   }
   if(tab==='chqin'){
-    const list=chIn.filter(c=>has(c.no,c.party,c.bank,c.amount));
-    body=`<div class="ac-bar"><input placeholder="Find a cheque…" value="${noteEsc(acQ)}" oninput="acQ=this.value;render()" style="max-width:260px">
-      <span class="muted" style="margin-left:auto">${chIn.length} in hand · ${figMoney(sum(chIn,c=>c.amount))} · <a href="#" data-view="chequesIn">all cheques in →</a></span></div>
+    const list=chIn.filter(c=>acDayHit('chqin',c.date)&&has(c.no,c.party,c.bank,c.amount));
+    body=`<h2 class="ac-h">Cheques to deposit <span class="muted">— customers' cheques in hand, by the date on the cheque</span></h2>
+     <div class="ac-bar">${acDayBar('chqin')}<input id="acQ" placeholder="Find a cheque…" value="${noteEsc(acQ)}" oninput="acQ=this.value;render()" style="max-width:200px"></div>
+     <div class="ac-sumline"><b>${list.length}</b> cheque${list.length===1?'':'s'} ${acDayWord('chqin')} · <b>${fmt(sum(list,c=>c.amount))}</b><span class="muted"> · ${chIn.length} in hand in all · <a href="#" data-view="chequesIn">all cheques in →</a></span></div>
      ${list.length?`<div style="overflow-x:auto"><table class="tbl ac-tbl"><tr><th>Cheque date</th><th>Cheque</th><th>From</th><th>Received</th><th class="n">Amount</th><th></th></tr>
       ${list.map(c=>{ const dd=CHQ_DAYS(c.date);
-        return `<tr class="${dd<=0?'ac-wait':''}"><td>${c.date}<div>${dd>0?`<span class="tag warn">in ${dd}d</span>`:dd===0?'<span class="tag blue">bank it today</span>':`<span class="tag bad">${-dd}d late to bank</span>`}</div></td>
+        return `<tr class="${dd<=0?'ac-wait':''}"><td><b>${c.date}</b><div>${dd>0?`<span class="tag warn">in ${dd}d — not yet</span>`:dd===0?'<span class="tag blue">deposit it today</span>':`<span class="tag bad">${-dd}d late to deposit</span>`}</div></td>
          <td><b>${noteEsc(c.no)}</b><div class="muted">${noteEsc(c.bank||'')}</div></td><td>${noteEsc(c.party||'—')}</td><td class="muted">${noteEsc(c.recvDate||'')}</td><td class="n"><b>${fmt(c.amount)}</b></td>
-         <td style="white-space:nowrap;text-align:right"><button class="btn ${dd<=0?'tape':'ghost'} sm" data-act="chqDeposit" data-no="${c.no}">Bank it</button> <button class="btn ghost sm" data-act="chqBounce" data-no="${c.no}" data-dir="RECEIVED">Bounced</button></td></tr>` }).join('')}</table></div>`
-      :'<div class="ac-empty">No customer cheques in hand.</div>'}`;
+         <td style="white-space:nowrap;text-align:right"><button class="btn ${dd<=0?'tape':'ghost'} sm" data-act="chqDeposit" data-no="${c.no}">Deposit it</button> <button class="btn ghost sm" data-act="chqBounce" data-no="${c.no}" data-dir="RECEIVED">Bounced</button></td></tr>` }).join('')}</table></div>`
+      :`<div class="ac-empty">No cheque in hand ${acDayWord('chqin')}.</div>`}`;
   }
   if(tab==='chqout'){
-    const list=chOut.filter(c=>has(c.no,c.payee,c.party,c.bank,c.amount));
-    const perBank=S.banks.map(b=>{ const mine=chOut.filter(c=>c.bankId===b.id), wk=mine.filter(c=>CHQ_DAYS(c.date)<=7); return {b,held:bal(b.ac),owed:sum(mine,c=>c.amount),week:sum(wk,c=>c.amount),n:mine.length} }).filter(x=>x.n);
-    body=`${perBank.length&&figOk()?`<div class="ac-banks">${perBank.map(x=>`<div class="ac-bank ${x.held<x.week?'bad':''}"><b>${noteEsc(x.b.name)}</b><span>In the account <b>${fmt(x.held)}</b></span><span>To pass in 7 days <b>${fmt(x.week)}</b></span><span>All cheques out <b>${fmt(x.owed)}</b> · ${x.n}</span>${x.held<x.week?`<em>Short by ${fmt(x.week-x.held)} this week</em>`:''}</div>`).join('')}</div>`:''}
-     <div class="ac-bar"><input placeholder="Find a cheque…" value="${noteEsc(acQ)}" oninput="acQ=this.value;render()" style="max-width:260px">
-      <span class="muted" style="margin-left:auto">${chOut.length} to pass · ${figMoney(sum(chOut,c=>c.amount))} · <a href="#" data-view="chequesOut">all cheques out →</a></span></div>
+    const list=chOut.filter(c=>acDayHit('chqout',c.date)&&has(c.no,c.payee,c.party,c.bank,c.amount));
+    const perBank=S.banks.map(b=>{ const mine=list.filter(c=>c.bankId===b.id); return {b,held:bal(b.ac),need:sum(mine,c=>c.amount),n:mine.length} }).filter(x=>x.n);
+    body=`<h2 class="ac-h">Cheques to pass <span class="muted">— our own cheques, by the date on the cheque. One dated today reaches the bank tomorrow.</span></h2>
+     <div class="ac-bar">${acDayBar('chqout')}<input id="acQ" placeholder="Find a cheque…" value="${noteEsc(acQ)}" oninput="acQ=this.value;render()" style="max-width:200px"></div>
+     <div class="ac-sumline"><b>${list.length}</b> cheque${list.length===1?'':'s'} ${acDayWord('chqout')} · <b>${fmt(sum(list,c=>c.amount))}</b> to have in the bank<span class="muted"> · ${chOut.length} not passed in all · <a href="#" data-view="chequesOut">all cheques out →</a></span></div>
+     ${perBank.length?`<div class="ac-banks">${perBank.map(x=>`<div class="ac-bank ${figOk()&&x.held<x.need?'bad':''}"><b>${noteEsc(x.b.name)}</b><span>These cheques <b>${fmt(x.need)}</b> · ${x.n}</span>${figOk()?`<span>In the account <b>${fmt(x.held)}</b></span>${x.held<x.need?`<em>Short by ${fmt(x.need-x.held)}</em>`:''}`:`<span>In the account ${figMoney(0)}</span>`}</div>`).join('')}</div>`:''}
      ${list.length?`<div style="overflow-x:auto"><table class="tbl ac-tbl"><tr><th>Cheque date</th><th>Cheque</th><th>To</th><th>Account</th><th class="n">Amount</th><th></th></tr>
       ${list.map(c=>{ const dd=CHQ_DAYS(c.date);
-        return `<tr class="${dd<=0?'ac-wait':''}"><td>${c.date}<div>${dd>0?`<span class="tag ${dd<=7?'warn':''}">in ${dd}d</span>`:dd===0?'<span class="tag blue">today</span>':`<span class="tag bad">${-dd}d ago</span>`}</div></td>
+        return `<tr class="${dd<=0?'ac-wait':''}"><td><b>${c.date}</b><div>${dd>1?`<span class="tag">in ${dd}d</span>`:dd===1?'<span class="tag warn">dated tomorrow</span>':dd===0?'<span class="tag blue">dated today — at the bank tomorrow</span>':`<span class="tag bad">${-dd}d ago — may come any day</span>`}</div></td>
          <td><b>${noteEsc(c.no)}</b><div class="muted">${noteEsc(c.ref||'')}</div></td><td>${noteEsc(c.payee||c.party||'—')}</td><td class="muted">${noteEsc(c.bank||'')}</td><td class="n"><b>${fmt(c.amount)}</b></td>
          <td style="white-space:nowrap;text-align:right">${c.status==='PRINTED'||dd<=0?`<button class="btn tape sm" data-act="chqSet" data-no="${c.no}" data-dir="ISSUED" data-st="CLEARED">Passed</button> `:''}<button class="btn ghost sm" data-act="chqBounce" data-no="${c.no}" data-dir="ISSUED">Bounced</button></td></tr>` }).join('')}</table></div>`
-      :'<div class="ac-empty">None of our cheques are waiting to pass.</div>'}`;
+      :`<div class="ac-empty">None of our cheques ${acDayWord('chqout')} are waiting to pass.</div>`}`;
   }
-  if(only) return `<h1>${only==='bills'?'Credit bills to attach':'Cheques to pass'}</h1>
-   ${only==='bills'?`<div class="muted" style="margin:-4px 0 10px">Every credit bill has a manual bill in the book. Pin the printed one to it, then press <b>Mark attached</b>.</div>`:figBar()}
-   <div class="card">${body}</div>`;
   return `<h1>Accounts desk</h1>
    ${figBar()}
    <div class="ac-tiles">
+    ${tile('bills','Credit bills to attach',wait.length,wait.length?`oldest waiting ${days(wait.slice().sort((a,b)=>String(a.date).localeCompare(String(b.date)))[0].date)} day(s)`:'all attached',wait.length>0)}
+    ${tile('req','Supplier payment requests',reqs.length,reqNew.length?`${reqNew.length} new to check`:reqs.length?'in progress':'none open',reqNew.length>0)}
+    ${tile('chqout','Cheques to pass',outDue.length,`up to today · ${chOut.length} in all`,outDue.length>0)}
+    ${tile('chqin','Cheques to deposit',inDue.length,`up to today · ${chIn.length} in hand`,inDue.length>0)}
     ${tile('owing','Customer outstanding',figMoney(sum(owing,x=>x.owed)),`${owing.length} customer${owing.length===1?'':'s'}`)}
     ${tile('paid','Payments received today',figMoney(sum(paidToday,p=>p.amount)),`${paidToday.length} receipt${paidToday.length===1?'':'s'}`)}
-    ${tile('chqin','Cheques to bank',chIn.length,inDue.length?`${inDue.length} due now`:'none due now',inDue.length>0)}
-    <button class="ac-tile ${wait.length?'bad':''}" data-view="acbills"><span>Credit bills to attach →</span><b>${wait.length}</b><small>${wait.length?'on their own page':'all attached'}</small></button>
-    <button class="ac-tile" data-view="acchq"><span>Cheques to pass →</span><b>${chOut.length}</b><small>${outWeek.length?outWeek.length+' within 7 days':'none this week'}</small></button>
    </div>
    <div class="card">${body}</div>`;
 }
@@ -37333,8 +37389,8 @@ document.addEventListener('click',e=>{
     recGo:()=>{recSel=+a.dataset.id; go('receipts')},
     recPick:()=>{ recSel=+a.dataset.id; recQ=''; render(); try{ (document.getElementById('main')||document.scrollingElement).scrollTo({top:0,behavior:'smooth'}); window.scrollTo({top:0,behavior:'smooth'}) }catch(e){} },
     recBack:()=>{recSel=null;recQ='';render()},
-    figAsk:()=>figAsk(),
-    acTab:()=>{ acTab=a.dataset.t; acQ=''; render() }, acShow:()=>{ acShow=a.dataset.t; render() }, acAttach:()=>acAttach(a.dataset.no,true), acUndo:()=>acAttach(a.dataset.no,false),
+    figAsk:()=>figAsk(), acDay:()=>{ acDay[a.dataset.k]=a.dataset.v; render() }, acReq:()=>{ prSel=a.dataset.id; prShow='open'; const r=payReqs().find(x=>x.id===prSel); if(r) r.unreadShop=false; go('payreqs') },
+    acTab:()=>{ acTab=a.dataset.t; acQ=''; if(a.dataset.go) go('acctdesk'); else render() }, acShow:()=>{ acShow=a.dataset.t; render() }, acAttach:()=>acAttach(a.dataset.no,true), acUndo:()=>acAttach(a.dataset.no,false),
     recPay:()=>custPayModal(+a.dataset.id),
     recVoucher:()=>{const rv=S.payments.find(x=>x.no===a.dataset.no); receiptVoucher(rv)},
     recRemind:()=>remindModal([+a.dataset.id]),
