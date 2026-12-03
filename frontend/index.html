@@ -616,7 +616,7 @@ label{display:block;font-size:12px;color:var(--steel);margin-bottom:3px}
 /* the one-screen form (the owner's pick, 1 Dec 2026): the item on the left, every price on the right, the rest below */
 .modal .box.pm-box.pm-one{max-width:1180px}
 .pm-one .pm-body{grid-template-columns:minmax(0,1fr);gap:0;padding:14px 18px 4px;max-height:calc(94vh - 140px)}
-.pm-one .pm-main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 14px;align-items:start;grid-template-areas:"what price" "stock price" "codes codes" "more more"}
+.pm-one .pm-main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 14px;align-items:start;grid-template-areas:"codes codes" "what price" "stock price" "more more"}
 .pm-one .pm-s-what{grid-area:what}.pm-one .pm-s-price{grid-area:price}.pm-one .pm-s-stock{grid-area:stock}.pm-one .pm-s-codes{grid-area:codes}.pm-one .pm-more{grid-area:more}
 .pm-one .pm-s-what .f>.muted,.pm-one .pm-s-what .pm-g2 .f>.muted{display:none}
 .pm-one #pcatChips,.pm-one .pm-s-what label .muted{display:none}.pm-one .pm-sec{margin-bottom:10px;padding:12px 14px 4px}
@@ -3329,6 +3329,7 @@ tr.es-now td{font-weight:700;background:rgba(240,168,30,.12)}
 .ac-tile.on{border-color:var(--ink);box-shadow:inset 0 -3px 0 var(--ink)}.ac-tile.bad b{color:var(--rust,#B3261E)}
 .ac-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
 .ac-tbl tr.ac-wait td:first-child{box-shadow:inset 3px 0 0 var(--chip-yellow,#e0a100)}
+.cc-num{color:var(--rust,#B3261E)!important;font-weight:700;letter-spacing:0!important}
 .ac-h{margin:0 0 10px;font-size:17px}.ac-h .muted{font-size:12.5px;font-weight:400}
 .ac-sumline{margin:0 0 10px;font-size:14px}
 .ac-empty{padding:30px 10px;text-align:center;color:var(--steel)}
@@ -7673,6 +7674,28 @@ function costCode(n,front=costFront()){
     else out+=costLetter(d) }
   return out;
 }
+/* 3 Dec 2026, the owner asked for a key that shows the cost in figures. Wherever the cost code is on the screen,
+   Alt+E turns it into rupees for eight seconds (again to turn it back at once) — only for someone allowed to see
+   costs. It changes what is on the screen and nothing else: no page is redrawn, nothing being typed is lost. */
+const ccAttr=(cost)=>`data-cn="${(+cost||0).toFixed(2)}"`;
+let ccT=null;
+function costPeek(on){
+  clearTimeout(ccT); ccT=null;
+  document.querySelectorAll('[data-cn]').forEach(el=>{
+    if(on){ if(el.dataset.cc===undefined) el.dataset.cc=el.textContent; el.textContent=money2(+el.dataset.cn); el.classList.add('cc-num') }
+    else if(el.dataset.cc!==undefined){ el.textContent=el.dataset.cc; delete el.dataset.cc; el.classList.remove('cc-num') } });
+  document.body.classList.toggle('cost-peek',!!on);
+  if(on) ccT=setTimeout(()=>costPeek(false),8000);
+}
+window.addEventListener('keydown',e=>{
+  if(!(e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&e.code==='KeyE')) return;
+  if(!window.S||!S.user||!S.user.name||document.querySelector('.lock,#lockScreen')) return;
+  e.preventDefault(); e.stopPropagation();
+  if(!(typeof can==='function'&&can('cost'))) return toast('The cost is not open to '+S.user.name);
+  const on=!document.body.classList.contains('cost-peek');
+  if(on&&!document.querySelector('[data-cn]')) return toast('No cost code on this screen — it shows on the till, the item search and Products');
+  costPeek(on);
+},true);
 function costDecode(code){
   const rep=(CFG.cost.repeat||'X').toUpperCase(), front=costFront();
   const s=String(code||'').toUpperCase().replace(/[^A-Z]/g,'');
@@ -14859,7 +14882,7 @@ function shortcutsModal(){
    <div class="grid2" style="align-items:start;gap:14px">
     <div><table class="tbl">${mine.map(x=>row('Alt+'+x[0],x[2])).join('')}</table></div>
     <div><table class="tbl">${mine.filter(x=>x[3]).map(x=>row('Alt+Shift+'+x[0],x[4])).join('')}
-     ${row('Home','Home page (Ctrl+Home while typing)')}${row('Ctrl+K','Calculator (on the till)')}${row('F2','Dashboard')}${row('F3','POS billing (on the till: who sold it)')}${row('F7','Take a payment')}${row('F8','Customers')}${row('F9','Attendance & pay')}${row('F11','Barcode labels')}${row('F12','Suppliers')}${row('/','Search')}${row('Ctrl+/','This list')}</table>
+     ${row('Home','Home page (Ctrl+Home while typing)')}${row('Ctrl+K','Calculator (on the till)')}${can('cost')?row('Alt+E','Show the cost in figures for a moment (where the cost code is)'):''}${row('F2','Dashboard')}${row('F3','POS billing (on the till: who sold it)')}${row('F7','Take a payment')}${row('F8','Customers')}${row('F9','Attendance & pay')}${row('F11','Barcode labels')}${row('F12','Suppliers')}${row('/','Search')}${row('Ctrl+/','This list')}</table>
      <div class="muted" style="margin-top:8px">On a customer or supplier: <b>F7</b> take/pay money, <b>F6</b> new bill/purchase, <b>Ctrl+N</b> add, <b>Ctrl+E</b> edit.</div></div>
    </div><div style="text-align:right;margin-top:10px"><button class="btn tape" data-act="closeModal">Close <i class="kbd">Esc</i></button></div>`);
 }
@@ -19722,13 +19745,13 @@ function pos(){
            <div class="estep"><label>Line total</label><div class="eval">${fmt(Math.max(0,e.qty*e.price-(e.disc||0)))}</div></div>
          </div>
          <div class="ehint">Enter to move on · <b>/</b> for a discount · Esc to cancel this item${
-           e.step==='price'?`${(P(e.pid).tiers||[]).length?' · breaks: '+P(e.pid).tiers.map(t=>`${fq(t.min)}+ ${money2(t.price)}`).join(', '):''} · MRP ${fmt(P(e.pid).mrp)}, retail ${fmt(P(e.pid).retail)}, wholesale ${fmt(P(e.pid).wholesale)}${CFG.cost.atTill&&can('cost')?`, cost <span class="cc">${costCode(P(e.pid).cost)}</span>`:''}`:''}${
+           e.step==='price'?`${(P(e.pid).tiers||[]).length?' · breaks: '+P(e.pid).tiers.map(t=>`${fq(t.min)}+ ${money2(t.price)}`).join(', '):''} · MRP ${fmt(P(e.pid).mrp)}, retail ${fmt(P(e.pid).retail)}, wholesale ${fmt(P(e.pid).wholesale)}${CFG.cost.atTill&&can('cost')?`, cost <span class="cc" ${ccAttr(P(e.pid).cost)}>${costCode(P(e.pid).cost)}</span>`:''}`:''}${
            e.step==='disc'?` · off MRP ${fmt(P(e.pid).mrp)} that would be ${fmt(Math.max(0,P(e.pid).mrp-e.price))} a ${P(e.pid).unit}`:''}</div>
         </div>`
      : `<input id="q" placeholder="Scan a barcode, or type the item name or code…  (F1)" autocomplete="off"><div id="sug"></div>`}
    </div>
    <div class="card items"><table id="posTable"><tr><th>#</th><th>Item</th><th>Unit</th><th class="n">Qty</th><th class="n">MRP</th><th class="n">Price</th><th class="n">Disc</th><th class="n">Amount</th><th></th></tr>
-   ${L.length?L.map((l,i)=>{const p=P(l.pid);return `<tr class="${i===S.pos.sel?'sel':''}${l.qty<0?' retline':''}" data-i="${i}"><td>${i+1}</td><td>${lineName(l)}<div class="muted">${p.code}${CFG.cost.atTill&&can('cost')?` · <span class="cc">${costCode(p.cost)}</span>`:''}${(()=>{const sp=lastSupplier(p.id);return sp?` · <span class="linesup">${sp.name.split(/[–(]/)[0].trim()}</span>`:''})()}</div></td><td>${p.unit}</td><td class="n"><input type="number" step="any" value="${l.qty}" data-edit="qty" data-i="${i}"></td>
+   ${L.length?L.map((l,i)=>{const p=P(l.pid);return `<tr class="${i===S.pos.sel?'sel':''}${l.qty<0?' retline':''}" data-i="${i}"><td>${i+1}</td><td>${lineName(l)}<div class="muted">${p.code}${CFG.cost.atTill&&can('cost')?` · <span class="cc" ${ccAttr(p.cost)}>${costCode(p.cost)}</span>`:''}${(()=>{const sp=lastSupplier(p.id);return sp?` · <span class="linesup">${sp.name.split(/[–(]/)[0].trim()}</span>`:''})()}</div></td><td>${p.unit}</td><td class="n"><input type="number" step="any" value="${l.qty}" data-edit="qty" data-i="${i}"></td>
     <td class="n"><span class="muted">${mrpShown(p.mrp,l.price)?money2(p.mrp):'—'}</span>${p.mrp>l.price?`<div class="savetag sm">−${money2((p.mrp-l.price)*l.qty)}</div>`:''}
       ${l.belowCost?`<div class="tag bad" style="margin-top:2px">under cost · ${l.belowCost.split(' ')[0]}</div>`:''}
       ${l.qty>0&&l.qty>p.stock+1e-9?`<div class="tag warn" style="margin-top:2px">only ${fq(p.stock)} on the floor</div>`:''}
@@ -19911,7 +19934,7 @@ function drawSug(){
       <div class="sg-cells">
        <div class="sg-c"><span>MRP</span><b>${money2(p.mrp)}</b></div>
        <div class="sg-c main"><span>Price</span><b>${money2(pr)}</b></div>
-       ${cc?`<div class="sg-c"><span>Cost code</span><b class="cc">${costCode(p.cost)}</b></div>`:''}
+       ${cc?`<div class="sg-c"><span>Cost code</span><b class="cc" ${ccAttr(p.cost)}>${costCode(p.cost)}</b></div>`:''}
        <div class="sg-c ${low?'low':''}"><span>Stock</span><b>${fq(p.stock)} <small>${p.unit}</small></b></div>
       </div></div>`}).join('')}</div>`;
   document.querySelectorAll('#sug [data-pid]').forEach(d=>d.addEventListener('mousedown',()=>startLine(+d.dataset.pid)));
@@ -20596,7 +20619,7 @@ function qLineModal(i){
    <div class="grid3"><div class="f"><label>Quantity</label><input id="qlQ" type="number" step="any" value="${l.qty}"></div>
     <div class="f"><label>Price each</label><input id="qlP" type="number" step="any" value="${l.price}"></div>
     <div class="f"><label>Discount on the line (Rs or %)</label><input id="qlD" value="${l.discRaw||l.disc||''}" placeholder="500 or 10%"></div></div>
-   <div class="muted">MRP ${fmt(p.mrp)} · retail ${fmt(p.retail)} · wholesale ${fmt(p.wholesale)}${(p.tiers||[]).length?' · breaks: '+p.tiers.map(t=>fq(t.min)+'+ '+money2(t.price)).join(', '):''}${CFG.cost.atTill&&can('cost')?' · cost code '+costCode(p.cost):''}</div>
+   <div class="muted">MRP ${fmt(p.mrp)} · retail ${fmt(p.retail)} · wholesale ${fmt(p.wholesale)}${(p.tiers||[]).length?' · breaks: '+p.tiers.map(t=>fq(t.min)+'+ '+money2(t.price)).join(', '):''}${CFG.cost.atTill&&can('cost')?' · cost code <span class="cc" '+ccAttr(p.cost)+'>'+costCode(p.cost)+'</span>':''}</div>
    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px"><button class="btn ghost" data-act="closeModal">Cancel</button><button class="btn tape" id="qlOk">Apply</button></div>`);
   const ok=()=>{ const q=+m.querySelector('#qlQ').value||0, pr=+m.querySelector('#qlP').value||0, dr=m.querySelector('#qlD').value.trim();
     if(!(q>0)) return toast('Quantity must be above zero'); if(!(pr>0)) return toast('Price must be above zero');
@@ -21555,7 +21578,7 @@ function csEditLine(i){
   const l=S.pos.lines[i]; if(!l) return;
   const p=P(l.pid);
   const m=modal(`<h2>${p.name}</h2>
-   <div class="muted">${p.num||p.code} · ${fq(p.stock)} ${p.unit} on the floor · MRP ${money2(p.mrp)}${CFG.cost.atTill&&can('cost')?' · cost code '+costCode(p.cost):''}</div>
+   <div class="muted">${p.num||p.code} · ${fq(p.stock)} ${p.unit} on the floor · MRP ${money2(p.mrp)}${CFG.cost.atTill&&can('cost')?' · cost code <span class="cc" '+ccAttr(p.cost)+'>'+costCode(p.cost)+'</span>':''}</div>
    <div class="f" style="margin-top:10px"><label>Name on this bill <span class="muted">— a colour code, a size, anything the customer should read</span></label>
     <input id="elName" maxlength="90" value="${lineName(l).replace(/"/g,'&quot;')}"></div>
    <div class="grid3" style="margin-top:10px">
@@ -22567,7 +22590,7 @@ function bindClassic(){
           return `<tr data-act="csPick" data-id="${p.id}">
           <td class="c">${p.short?`<b style="color:var(--chip-blue)">${p.short.toUpperCase()}</b> · `:''}${p.num||p.code}</td>
           <td class="d">${p.name.toUpperCase()}</td>
-          ${showCost?`<td class="cc">${costCode(p.cost)}</td>`:''}
+          ${showCost?`<td class="cc" ${ccAttr(p.cost)}>${costCode(p.cost)}</td>`:''}
           <td class="n ${p.stock<=0?'neg':p.stock<=p.min?'low':''}">${fq(p.stock)}</td>
           <td class="n">${money2(p.mrp)}</td>
           <td class="p">${money2(priceFor(p,1))}</td>
@@ -29550,7 +29573,22 @@ function productModal(pid,opt){
     <div class="seg-tabs" style="margin-left:auto"><button type="button" id="puSimple">Simple form</button>${p?'':'<button type="button" id="pbulk2">Many at once (Excel)</button>'}</div><button type="button" class="pu-x" data-act="closeModal" title="Close (Esc)">✕</button></div>`:''}<div class="pm-head" ${pu?'style="display:none"':''}><div class="pm-ico">${p?'✎':'＋'}</div><div><h2>${p?'Edit '+noteEsc(p.name):'Add a product'}</h2><div class="pm-sub">${p?`No. ${noteEsc(p.num||'')} · change what you need and save.`:'Everything on one screen. Only the name and the selling price are needed.'}</div></div>
     ${p?`<div class="seg-tabs"><button type="button" id="puOn">Updater view</button></div>`:`<div class="pm-next">Next number <b>${noteEsc(one?nextOne():nextNum())}</b></div><div class="seg-tabs" style="margin-left:14px"><button class="on" type="button">One product</button><button type="button" id="pbulk">Many at once (Excel)</button><button type="button" id="puOn">Updater view</button></div>`}</div>
    <div class="pm-body"><div class="pm-main">
-    <section class="pm-sec pm-s-what"><div class="pm-st"><span class="pm-n">1</span>${pu?'Product information':'What it is'}</div>
+    <section class="pm-sec pm-s-codes"><div class="pm-st"><span class="pm-n">1</span>${one?'Product number':pu?'Item code / barcode':'Codes'}<span class="muted">${one?'one number for the bill, the label and the search':'scan or type any of them at the till'}</span></div>
+     ${one?`<div class="pm-g3">
+      <div class="f"><label>Product number <span class="req">*</span></label><input id="pnum" value="${noteEsc(p?(isShopNo(p.barcode)?p.barcode:p.num):nextOne())}" inputmode="numeric" autocomplete="off" style="font-weight:700;font-size:16px"><div class="muted">On the bill and the label, and what you type or scan at the till</div></div>
+      ${f('pshort','Short code',p?(p.short||''):'','text','e.g. cem — optional','autocomplete="off"')}
+      ${f('pbar2','Maker’s barcode',p?(p.barcode2||(p.barcode&&!isShopNo(p.barcode)?p.barcode:'')):'','text','Optional — scan the packaging','autocomplete="off"')}
+     </div>
+     <div style="display:none"><input id="pbar" value="${noteEsc(p?p.num:'')}"><input id="pcode" value="${noteEsc(p?p.num:'')}"><input type="checkbox" id="pcodeBar" checked></div>`:''}
+     <div class="pm-g4" ${one?'style="display:none"':''}>
+      ${f('pbar','Barcode',p?p.barcode:nextBarcode(),'text','Scan the sticker, or keep this one','autocomplete="off"')}
+      ${f('pshort','Short code',p?(p.short||''):'','text','e.g. cem','autocomplete="off"')}
+      <div class="f"><label>Item code</label><input id="pcode" value="${noteEsc(p?p.code:'')}" autocomplete="off">
+       <label class="chk" style="margin-top:4px;font-size:12.5px"><input type="checkbox" id="pcodeBar" ${!p||String(p.code)===String(p.barcode||'')?'checked':''}> same as the barcode</label></div>
+      <div class="f"><label>Product number</label><input value="${p?p.num:nextNum()}" readonly style="background:var(--panel)"><div class="muted">Given by the system</div></div>
+     </div>
+    </section>
+    <section class="pm-sec pm-s-what"><div class="pm-st"><span class="pm-n">2</span>${pu?'Product information':'What it is'}</div>
      ${f('pname','Name <span class="req">*</span>',p?p.name:'','text','As it should read on the bill — e.g. Tokyo Super Cement 50kg','class="pm-name" placeholder="Type the product name…" autocomplete="off"')}
      <div class="pm-g3">
       <div class="f"><label>Category</label><input id="pcat" list="pcatList" value="${noteEsc(p?p.cat||'':keep.cat||'')}" placeholder="e.g. Ball Valves" autocomplete="off"><datalist id="pcatList">${cats.map(x=>`<option value="${noteEsc(x)}">`).join('')}</datalist></div>
@@ -29567,7 +29605,7 @@ function productModal(pid,opt){
      <div class="f"><label>Sold by the</label><div class="pm-chips" id="punitChips" style="margin:0">${UNITS.map(x=>`<button type="button" data-u="${x}" class="${unitNow===x?'on':''}">${x}</button>`).join('')}</div>
       <select id="punit" style="display:none">${UNITS.map(x=>`<option ${unitNow===x?'selected':''}>${x}</option>`).join('')}</select></div>
     </section>
-    <section class="pm-sec pm-s-price"><div class="pm-st"><span class="pm-n">2</span>${pu?'Pricing information':'Prices'}<span class="muted">the till charges the selling price</span></div>
+    <section class="pm-sec pm-s-price"><div class="pm-st"><span class="pm-n">3</span>${pu?'Pricing information':'Prices'}<span class="muted">the till charges the selling price</span></div>
      <div class="pm-g4">
       ${money('pmrp','MRP',p?p.mrp:'','Printed on it')}
       ${money('pcost','Cost',p?p.cost:'','What you pay')}
@@ -29592,21 +29630,6 @@ function productModal(pid,opt){
      ${pu?'<div class="pu-marg" id="puMarg"></div>':''}
      <div class="pm-off" id="pmOff">Discount off the MRP: type <b>35/</b> in any price box (cost, selling, wholesale, category, online) to take 35% off the MRP.</div>
      <div id="pmarg" class="pm-marg"></div>
-    </section>
-    <section class="pm-sec pm-s-codes"><div class="pm-st"><span class="pm-n">3</span>${one?'Product number':pu?'Item code / barcode':'Codes'}<span class="muted">${one?'one number for the bill, the label and the search':'scan or type any of them at the till'}</span></div>
-     ${one?`<div class="pm-g3">
-      <div class="f"><label>Product number <span class="req">*</span></label><input id="pnum" value="${noteEsc(p?(isShopNo(p.barcode)?p.barcode:p.num):nextOne())}" inputmode="numeric" autocomplete="off" style="font-weight:700;font-size:16px"><div class="muted">On the bill and the label, and what you type or scan at the till</div></div>
-      ${f('pshort','Short code',p?(p.short||''):'','text','e.g. cem — optional','autocomplete="off"')}
-      ${f('pbar2','Maker’s barcode',p?(p.barcode2||(p.barcode&&!isShopNo(p.barcode)?p.barcode:'')):'','text','Optional — scan the packaging','autocomplete="off"')}
-     </div>
-     <div style="display:none"><input id="pbar" value="${noteEsc(p?p.num:'')}"><input id="pcode" value="${noteEsc(p?p.num:'')}"><input type="checkbox" id="pcodeBar" checked></div>`:''}
-     <div class="pm-g4" ${one?'style="display:none"':''}>
-      ${f('pbar','Barcode',p?p.barcode:nextBarcode(),'text','Scan the sticker, or keep this one','autocomplete="off"')}
-      ${f('pshort','Short code',p?(p.short||''):'','text','e.g. cem','autocomplete="off"')}
-      <div class="f"><label>Item code</label><input id="pcode" value="${noteEsc(p?p.code:'')}" autocomplete="off">
-       <label class="chk" style="margin-top:4px;font-size:12.5px"><input type="checkbox" id="pcodeBar" ${!p||String(p.code)===String(p.barcode||'')?'checked':''}> same as the barcode</label></div>
-      <div class="f"><label>Product number</label><input value="${p?p.num:nextNum()}" readonly style="background:var(--panel)"><div class="muted">Given by the system</div></div>
-     </div>
     </section>
     <section class="pm-sec pm-s-stock"><div class="pm-st"><span class="pm-n">4</span>Stock</div>
      <div class="pm-g3">
@@ -29641,7 +29664,7 @@ function productModal(pid,opt){
      <div class="pm-pv"><div class="pm-cat" id="pvCat"></div><div class="pm-pn" id="pvName"></div><div><span class="pm-pp" id="pvPrice"></span><span class="pm-pm" id="pvMrp"></span></div><div class="pm-codes" id="pvCodes"></div>
       ${p?`<button class="btn ghost sm" id="pphotoClear" type="button" style="margin-top:10px">Remove photo</button>`:''}</div>
     </div>
-    <ul class="pm-tips"><li>Press <b>Enter</b> in the name to jump to the price</li><li><b>Ctrl + Enter</b> saves</li><li>Scan a sticker into Barcode to use it</li></ul>
+    <ul class="pm-tips"><li><b>Enter</b> goes down the form: code, short code, name, category, supplier, prices</li><li><b>Ctrl + Enter</b> saves</li><li>Scan a sticker into Barcode to use it</li></ul>
    ${pu?`</section></div>
    <aside class="pu-rec"><div class="pu-rt"><b>Product records</b><span class="muted" id="puCount"></span></div>
     <input id="puQ" placeholder="Find an item — name, code, barcode… (Ctrl+F)" autocomplete="off">
@@ -29699,7 +29722,9 @@ function productModal(pid,opt){
   m.querySelectorAll('#punitChips [data-u]').forEach(b=>b.onclick=()=>{ q('punit').value=b.dataset.u; m.querySelectorAll('#punitChips [data-u]').forEach(x=>x.classList.toggle('on',x===b)); pv() });
   m.querySelectorAll('#pcatChips [data-c]').forEach(b=>b.onclick=()=>{ q('pcat').value=b.dataset.c; q('pcat').dispatchEvent(new Event('change')); pv() });
   // Enter walks the prices as they stand: MRP, cost, selling price
-  q('pname').addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.ctrlKey){ e.preventDefault(); q('pmrp').focus() } });
+   /* 3 Dec 2026, the owner's order: the product code, the short code, the name, the category, the supplier, then the prices */
+   { const walk=(a,b)=>{ const x=typeof a==='string'?q(a):a; if(x) x.addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.ctrlKey&&!e.altKey){ e.preventDefault(); e.stopPropagation(); const n=q(b); if(n){ n.focus(); if(n.select) n.select() } } }) };
+     walk(one?'pnum':'pbar','pshort'); walk(m.querySelector(one?'.pm-s-codes .pm-g3 #pshort':'.pm-s-codes .pm-g4 #pshort'),'pname'); walk('pname','pcat'); walk('pcat','psup'); walk('psup','pmrp') }
   q('pmrp').addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.ctrlKey){ e.preventDefault(); q('pcost').focus() } });
   q('pcost').addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.ctrlKey){ e.preventDefault(); q('pretail').focus() } });
   // 35 then / in the cost or the selling price: the MRP less 35% (5 Nov 2026)
@@ -29716,7 +29741,7 @@ function productModal(pid,opt){
   // 35/ typed on the end of a figure already in the box (1520 → 152035/): the figure the box held is remembered, and what was typed after it is the percentage
   m.querySelectorAll('.pm-money input').forEach(i=>i.addEventListener('focus',()=>{ i._was=i.value }));
   const bad=(id,msg)=>{ const el=q(one&&(id==='pbar'||id==='pcode')?'pnum':id); if(el){ const d=el.closest('details'); if(d) d.open=true; el.classList.add('pm-bad'); el.focus() } return toast(msg) };
-  if(!p) setTimeout(()=>q('pname').focus(),40);
+   if(!p) setTimeout(()=>{ const c=q(one?'pnum':'pbar'); if(c&&c.offsetParent){ c.focus(); c.select() } else q('pname').focus() },40);
   let again=false; const nx=q('pnext'); if(nx) nx.onclick=()=>{ again=true; q('psave').click(); again=false };
   { const pc=m.querySelector('#pcat'), pd=m.querySelector('#pdept'); if(pc&&pd) pc.onchange=()=>{ const v=pc.value.trim(); if(v) pd.value=catDeptOf(v) } }
   // the supplier: picked from the list by name; one not there yet is added from here and comes straight in
@@ -31723,7 +31748,7 @@ function prGridHtml(){
   return `<div class="pr-wrap"><table class="pr-t"><thead><tr><th>No.</th><th>Item name</th><th>Category</th><th>Supplier</th><th>Unit</th><th class="n">MRP</th>${showCost?`<th class="n">Cost${cc?' code':''}</th>`:''}<th class="n">Price</th><th class="n">Wholesale</th><th class="n">Stock</th></tr></thead>
    <tbody>${shown.map(p=>{ const s=SU(p.supplierId)||(typeof lastSupplier==='function'?lastSupplier(p.id):null);
     return `<tr data-pr="${p.id}" class="${p.id===PR.sel?'on':''}${p.active===false?' off':''}"><td class="pn">${escM(p.num||'')}</td><td class="nm">${escM(p.name)}${p.short?` <span class="shortcode">${escM(p.short)}</span>`:''}${p.active===false?' <i>(off the till)</i>':''}</td>
-     <td>${escM(p.cat||'')}</td><td>${s?escM(String(s.name).split(/[–(]/)[0].trim()):''}</td><td>${escM(p.unit||'')}</td><td class="n">${money2(p.mrp)}</td>${showCost?`<td class="n">${cc?`<span class="cc">${costCode(p.cost)}</span>`:money2(p.cost)}</td>`:''}
+     <td>${escM(p.cat||'')}</td><td>${s?escM(String(s.name).split(/[–(]/)[0].trim()):''}</td><td>${escM(p.unit||'')}</td><td class="n">${money2(p.mrp)}</td>${showCost?`<td class="n">${cc?`<span class="cc" ${ccAttr(p.cost)}>${costCode(p.cost)}</span>`:money2(p.cost)}</td>`:''}
      <td class="n"><b>${money2(p.retail)}</b></td><td class="n">${money2(p.wholesale)}</td><td class="n">${p.stock<=p.min?`<span class="tag bad">${fq(p.stock)}</span>`:fq(p.stock)}</td></tr>` }).join('')
     ||`<tr><td colspan="10" class="muted" style="padding:12px">Nothing matches that.</td></tr>`}</tbody></table></div>
    ${moreRows(shown.length,list.length,'invMore')}
