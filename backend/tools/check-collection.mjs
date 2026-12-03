@@ -77,5 +77,23 @@ const s3 = await pg.evaluate(() => { const S = window.eval('S'), k = S.collectio
 ok(!s3.open && s3.st === 'back' && s3.free, 'a bill brought back unpaid closes its sheet and is free again');
 ok(s3.no2 === 'COL-0002' && s3.n2 === 1 && s3.twice, 'it goes out on a new sheet — and a bill cannot be on two sheets at once', s3.no2);
 ok(Math.abs(s3.owes - (pre.owes - pre.bal[0])) < 0.005, 'the books moved only by the payment taken', String(s3.owes));
+// categories over the list of bills, to find them easily
+const g1 = await pg.evaluate(() => { const S = window.eval('S'); S.collections = [];
+  const open = s => s.customerId !== 1 && !s.cancelled && +s.balance > 0.005 && !s.docKind;
+  const ids = [...new Set(S.sales.filter(open).map(s => s.customerId))]; ids.forEach((id, i) => { window.eval('C')(id).cat = i === 0 ? 'Government' : i === 1 ? 'Town' : '' });
+  window._gov = ids[0]; window.eval('collNewModal')({});
+  return { ids: ids.length, chips: [...document.querySelectorAll('.modal [data-clcat]')].map(x => x.innerText.replace(/\s+/g, ' ').trim()), custs: document.querySelectorAll('.modal [data-clc]').length } });
+if (g1.ids >= 2) {
+  ok(g1.chips.some(t => /^All/.test(t)) && g1.chips.some(t => /^Government 1/.test(t)) && g1.chips.some(t => /^Town 1/.test(t)), 'the window has the customers\' categories, each with how many owe', g1.chips.join(' | '));
+  await pg.evaluate(() => [...document.querySelectorAll('.modal [data-clcat]')].find(x => x.dataset.clcat === 'Government').click()); await wait(200);
+  const g2 = await pg.evaluate(() => ({ custs: [...document.querySelectorAll('.modal [data-clc]')].map(x => +x.dataset.clc), all: !!document.querySelector('.modal #clCatAll') }));
+  ok(g2.custs.length === 1 && g2.all, 'a category pressed: only its customers\' bills are listed', g2.custs.length + ' of ' + g1.custs);
+  await shot(pg, 'coll-cats.png');
+  await pg.click('.modal #clCatAll'); await wait(200);
+  const g3 = await pg.evaluate(() => { const S = window.eval('S'); const want = S.sales.filter(s => s.customerId === window._gov && !s.cancelled && +s.balance > 0.005 && !s.docKind).length;
+    return { want, ticked: [...document.querySelectorAll('.modal [data-clb]')].filter(x => x.checked).length, n: +document.querySelector('.modal #clN').innerText } });
+  ok(g3.ticked === g3.want && g3.n === g3.want, '"tick all of these" ticks every bill of that category', String(g3.n));
+} else console.log('SKIP the category checks — the test copy has only one customer who owes');
+await pg.evaluate(() => document.querySelectorAll('.modal').forEach(m => m.remove()));
 ok(!errs.length, 'no script errors', errs.join(' | ').slice(0, 300));
 await b.close(); console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

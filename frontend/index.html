@@ -8490,6 +8490,13 @@ function settings(){
      <div class="grid2" style="margin-top:8px">${fld('print.agent','Print helper on this PC','Leave as it is when the helper runs here (backend/tools/print-agent). Empty it to use the browser\'s print box.')}
       <div class="f"><label>Where bills go</label><div id="agentStatus" class="muted">checking…</div>
        <div style="display:flex;gap:6px;margin-top:6px"><button class="btn ghost sm" data-act="printTest" data-f="r80">Test the 80mm receipt</button><button class="btn ghost sm" data-act="printTest" data-f="a5">Test the A5 bill</button></div></div></div>
+     <div class="card note" style="margin-top:10px"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center">
+       <div><b>Print helper for this PC</b><div class="muted">For a PC of the shop that should print on its own printers. Add the printers in Windows and install Chrome first.</div></div>
+       <button class="btn tape" data-act="printKit">⬇ Download the print helper</button></div>
+      <ol class="muted" style="margin:8px 0 0 18px;padding:0;line-height:1.6"><li>Press the button. If Chrome says the file may be harmful, choose <b>Keep</b>.</li>
+       <li>Open the downloaded <b>Regal-print-setup.cmd</b>. If Windows asks, choose <b>More info → Run anyway</b> (or <b>Run</b>).</li>
+       <li>Type the number of the receipt printer, the large-bill printer and the label printer when it asks.</li>
+       <li>It fetches what it needs from the internet (about 40 MB, a few minutes), starts, and starts by itself from then on.</li></ol></div>
      <div class="muted">With the helper running, every bill prints by itself on the printer for its size — no print box. Without it, the browser's print box opens with the page already sized (80mm roll or A5 landscape).</div>
      <h2 style="margin-top:14px">The shop's printers, from anywhere</h2>
      <div class="card note" style="margin-bottom:8px"><b>A bill made on a phone, on another till or on the website prints here.</b>
@@ -27435,7 +27442,7 @@ function collBack(no,billNo,why){
 /* choose the bills and who takes them */
 function collNewModal(o){
   o=o||{};
-  let sel=new Set((o.nos||[]).filter(n=>!collOf(n))), q='', only=o.cid||0, to=o.to||'', note='';
+  let sel=new Set((o.nos||[]).filter(n=>!collOf(n))), q='', only=o.cid||0, to=o.to||'', note='', cat='';   // cat: '' all, '-' no category, or the category
   const m=modal(`<div style="min-width:min(880px,92vw)"><h2 style="margin:0 0 4px">Send bills for collection</h2>
     <div class="muted" style="margin-bottom:10px">Tick the unpaid bills that are going out, and say who is taking them. The sheet prints to go with them. The customers still owe until the money is taken.</div>
     <div class="grid2"><div class="f"><label>Given to — who is collecting</label><input id="clTo" list="clWho" autocomplete="off" placeholder="e.g. the name of the collector"><datalist id="clWho">${collWho().map(n=>`<option value="${noteEsc(n)}">`).join('')}</datalist></div>
@@ -27446,7 +27453,12 @@ function collNewModal(o){
   const pool=()=>S.sales.filter(s=>s.customerId!==1&&!s.cancelled&&+s.balance>0.005&&!s.docKind&&C(s.customerId));
   const draw=(focus)=>{
     const ql=q.trim().toLowerCase(), all=pool();
-    const hit=all.filter(s=>{ if(only&&s.customerId!==only) return false; if(!ql) return true; const c=C(s.customerId); return [c.name,c.code,c.phone,c.address,c.cat,s.no].some(v=>String(v||'').toLowerCase().includes(ql)) });
+    // the customers' categories (the area, the kind of customer) as chips, each with how many of them owe
+    const owers=new Map(); all.forEach(s=>{ if(!owers.has(s.customerId)) owers.set(s.customerId,C(s.customerId).cat||'') });
+    const catN=(k)=>[...owers.values()].filter(v=>k===''?true:k==='-'?!v:v===k).length;
+    const cats=[['','All']].concat([...new Set([...owers.values()].filter(Boolean))].sort((a,b)=>a.localeCompare(b)).map(k=>[k,k])).concat(catN('-')?[['-','No category']]:[]);
+    if(cat&&!cats.some(x=>x[0]===cat)) cat='';
+    const hit=all.filter(s=>{ if(only&&s.customerId!==only) return false; const c0=C(s.customerId); if(!only&&cat&&(cat==='-'?!!c0.cat:(c0.cat||'')!==cat)) return false; if(!ql) return true; const c=c0; return [c.name,c.code,c.phone,c.address,c.cat,s.no].some(v=>String(v||'').toLowerCase().includes(ql)) });
     const by=new Map(); hit.forEach(s=>{ if(!by.has(s.customerId)) by.set(s.customerId,[]); by.get(s.customerId).push(s) });
     const groups=[...by.entries()].map(([cid,list])=>({c:C(cid),list:list.sort((a,b)=>a.date.localeCompare(b.date)||a.no.localeCompare(b.no))})).sort((a,b)=>a.c.name.localeCompare(b.c.name));
     let shown=0; const cut=[]; for(const gr of groups){ if(shown>=250) break; cut.push(gr); shown+=gr.list.length }
@@ -27454,10 +27466,12 @@ function collNewModal(o){
     g('#clBody').innerHTML=`<div class="ac-bar" style="margin:6px 0 8px"><input id="clQ" placeholder="Find a customer, an area, a bill number…" value="${noteEsc(q)}" autocomplete="off" style="max-width:320px">
       ${only?`<span class="tag blue">only ${noteEsc(C(only).name)} <a href="#" id="clAll" title="Show every customer">✕ show everyone</a></span>`:''}
       <span class="muted" style="margin-left:auto">${hit.length} unpaid bill${hit.length===1?'':'s'} · ${groups.length} customer${groups.length===1?'':'s'}</span></div>
+     ${!only&&cats.length>2?`<div class="tabs cl-cats" style="margin:0 0 8px;flex-wrap:wrap">${cats.map(([k,l])=>`<button type="button" class="${cat===k?'on':''}" data-clcat="${noteEsc(k)}">${noteEsc(l)} <b>${catN(k)}</b></button>`).join('')}
+       ${cat?`<button type="button" id="clCatAll" title="Tick every unpaid bill of this category">✓ tick all of these</button>`:''}</div>`:''}
      <div style="max-height:46vh;overflow:auto;border:1px solid var(--line);border-radius:10px"><table class="tbl ac-tbl" style="margin:0"><tr><th style="width:34px"></th><th>Bill</th><th>Date</th><th>Days</th><th class="n">Bill total</th><th class="n">Outstanding</th><th></th></tr>
       ${cut.map(gr=>{ const free=gr.list.filter(s=>!collOf(s.no)), allOn=free.length&&free.every(s=>sel.has(s.no));
         return `<tr class="cl-cust"><td><input type="checkbox" data-clc="${gr.c.id}" ${allOn?'checked':''} ${free.length?'':'disabled'} style="width:auto" title="All of this customer's bills"></td>
-          <td colspan="4"><b>${noteEsc(gr.c.name)}</b> <span class="muted">${noteEsc([gr.c.address,gr.c.phone].filter(Boolean).join(' · '))}</span></td><td class="n"><b>${fmt(gr.list.reduce((a,s)=>a+ +s.balance,0))}</b></td><td></td></tr>`
+          <td colspan="4"><b>${noteEsc(gr.c.name)}</b>${gr.c.cat?` <span class="tag blue">${noteEsc(gr.c.cat)}</span>`:''} <span class="muted">${noteEsc([gr.c.address,gr.c.phone].filter(Boolean).join(' · '))}</span></td><td class="n"><b>${fmt(gr.list.reduce((a,s)=>a+ +s.balance,0))}</b></td><td></td></tr>`
          +gr.list.map(s=>{ const k=collOf(s.no), d=daysAgo(s.date);
           return `<tr class="${sel.has(s.no)?'on':''}"><td><input type="checkbox" data-clb="${noteEsc(s.no)}" ${sel.has(s.no)?'checked':''} ${k?'disabled':''} style="width:auto"></td>
            <td>${noteEsc(s.no)}</td><td>${s.date}</td><td><span class="tag ${d>60?'bad':d>30?'warn':'ok'}">${d}d</span></td><td class="n">${fmt(s.total)}</td><td class="n"><b>${fmt(s.balance)}</b></td>
@@ -27469,6 +27483,8 @@ function collNewModal(o){
       <div style="display:flex;gap:8px"><button class="btn ghost" data-act="closeModal">Cancel</button><button class="btn tape" id="clOk" ${picked.length?'':'disabled'}>Send for collection · print the sheet</button></div></div>`;
     g('#clQ').oninput=e=>{ q=e.target.value; draw(()=>{ const n=g('#clQ'); n.focus(); n.setSelectionRange(n.value.length,n.value.length) }) };
     if(g('#clAll')) g('#clAll').onclick=e=>{ e.preventDefault(); only=0; draw() };
+    m.querySelectorAll('[data-clcat]').forEach(bt=>bt.onclick=()=>{ cat=bt.dataset.clcat; draw() });
+    if(g('#clCatAll')) g('#clCatAll').onclick=()=>{ hit.forEach(s=>{ if(!collOf(s.no)) sel.add(s.no) }); draw() };
     m.querySelectorAll('[data-clb]').forEach(cb=>cb.onchange=()=>{ cb.checked?sel.add(cb.dataset.clb):sel.delete(cb.dataset.clb); draw() });
     m.querySelectorAll('[data-clc]').forEach(cb=>cb.onchange=()=>{ const gr=groups.find(x=>x.c.id===+cb.dataset.clc); gr.list.forEach(s=>{ if(collOf(s.no)) return; cb.checked?sel.add(s.no):sel.delete(s.no) }); draw() });
     g('#clOk').onclick=()=>{
@@ -27511,7 +27527,7 @@ function collModal(no){
 function collSheetHtml(no){
   const k=colls().find(x=>x.no===no); if(!k) return '';
   const x=collSum(k), any=x.got>0.005||x.ls.some(y=>y.state==='back');
-  const groups=x.custs.map(cid=>({c:C(cid)||{name:'Customer'},ls:x.ls.filter(y=>y.l.cid===cid)})).sort((a,b)=>String(a.c.address||'').localeCompare(String(b.c.address||''))||String(a.c.name).localeCompare(String(b.c.name)));
+  const groups=x.custs.map(cid=>({c:C(cid)||{name:'Customer'},ls:x.ls.filter(y=>y.l.cid===cid)})).sort((a,b)=>String(a.c.cat||'').localeCompare(String(b.c.cat||''))||String(a.c.address||'').localeCompare(String(b.c.address||''))||String(a.c.name).localeCompare(String(b.c.name)));
   let i=0;
   return `<!doctype html><html><head><meta charset="utf-8"><title>${noteEsc(k.no)} — bills sent for collection</title><style>
    body{font:13px/1.4 Arial,sans-serif;margin:18px;color:#111}h1{font-size:18px;margin:0}.m{color:#444;font-size:12.5px;margin:3px 0 12px}
@@ -27523,7 +27539,7 @@ function collSheetHtml(no){
    <h1>${noteEsc(CFG.shop.name)} — bills sent for collection</h1>
    <div class="m"><b>${noteEsc(k.no)}</b> · ${noteEsc(k.date)} · given to <b>${noteEsc(k.to||'________________')}</b> · ${k.lines.length} bill${k.lines.length===1?'':'s'} · ${x.custs.length} customer${x.custs.length===1?'':'s'} · <b>${fmt(x.sent)}</b>${k.note?' · '+noteEsc(k.note):''}${any?` · printed ${D(today)}`:''}</div>
    <table><tr><th>#</th><th>Bill</th><th>Bill date</th><th class="n">Days</th><th class="n">Bill total</th><th class="n">To collect</th>${any?'<th class="n">Received</th><th class="n">Still out</th>':''}<th class="box">Collected</th><th class="box">Cash / cheque no</th></tr>
-   ${groups.map(gr=>`<tr class="cu"><td colspan="5">${noteEsc(gr.c.name)} <small>${noteEsc([gr.c.address,gr.c.phone].filter(Boolean).join(' · '))}</small></td><td class="n">${fmt(gr.ls.reduce((a,y)=>a+y.l.amt,0))}</td>${any?`<td class="n">${fmt(gr.ls.reduce((a,y)=>a+y.got,0))}</td><td class="n">${fmt(gr.ls.reduce((a,y)=>a+y.out,0))}</td>`:''}<td></td><td></td></tr>`
+   ${groups.map(gr=>`<tr class="cu"><td colspan="5">${noteEsc(gr.c.name)}${gr.c.cat?' <small>['+noteEsc(gr.c.cat)+']</small>':''} <small>${noteEsc([gr.c.address,gr.c.phone].filter(Boolean).join(' · '))}</small></td><td class="n">${fmt(gr.ls.reduce((a,y)=>a+y.l.amt,0))}</td>${any?`<td class="n">${fmt(gr.ls.reduce((a,y)=>a+y.got,0))}</td><td class="n">${fmt(gr.ls.reduce((a,y)=>a+y.out,0))}</td>`:''}<td></td><td></td></tr>`
      +gr.ls.map(y=>`<tr><td>${++i}</td><td>${noteEsc(y.l.no)}${y.state==='back'?' <small>(brought back)</small>':''}</td><td>${noteEsc(y.l.date||'')}</td><td class="n">${y.l.date?Math.max(0,Math.round((new Date(k.date)-new Date(y.l.date))/864e5)):''}</td><td class="n">${fmt(y.l.total)}</td><td class="n">${fmt(y.l.amt)}</td>${any?`<td class="n">${y.got>0.005?fmt(y.got):''}</td><td class="n">${y.out>0.005?fmt(y.out):''}</td>`:''}<td></td><td></td></tr>`).join('')).join('')}
    <tr class="tot"><td colspan="5">Total</td><td class="n">${fmt(x.sent)}</td>${any?`<td class="n">${fmt(x.got)}</td><td class="n">${fmt(x.out)}</td>`:''}<td></td><td></td></tr></table>
    <div class="sig"><div>Handed over by${k.by?' — '+noteEsc(k.by):''}</div><div>Taken by${k.to?' — '+noteEsc(k.to):''}</div><div>Money and bills checked back by</div></div></body></html>`;
@@ -34792,7 +34808,7 @@ function acctDesk(){
   }
   if(tab==='coll'){
     const every=colls().map(k=>({k,x:collSum(k)})), open=every.filter(e=>e.x.open), done=every.filter(e=>!e.x.open);
-    const list=(acCollShow==='open'?open:acCollShow==='done'?done:every).filter(e=>has(e.k.no,e.k.to,e.k.note,...e.x.custs.map(id=>(C(id)||{}).name),...e.k.lines.map(l=>l.no))).slice().reverse();
+    const list=(acCollShow==='open'?open:acCollShow==='done'?done:every).filter(e=>has(e.k.no,e.k.to,e.k.note,...e.x.custs.map(id=>(C(id)||{}).name),...e.x.custs.map(id=>(C(id)||{}).cat),...e.k.lines.map(l=>l.no))).slice().reverse();
     body=`<h2 class="ac-h">Bills sent for collection <span class="muted">— who has which unpaid bills, and what has come in on them</span></h2>
      <div class="ac-bar"><div class="tabs" style="margin:0">${[['open',`Out (${open.length})`],['done',`Finished (${done.length})`],['all','All']].map(t=>`<button class="${acCollShow===t[0]?'on':''}" data-act="acCollShow" data-t="${t[0]}">${t[1]}</button>`).join('')}</div>
       <input id="acQ" placeholder="Find a sheet, a collector, a customer, a bill…" value="${noteEsc(acQ)}" oninput="acQ=this.value;render()" style="max-width:300px">
@@ -38548,6 +38564,12 @@ document.addEventListener('click',e=>{
     dmgPhoneDrop:()=>{ const e=phoneDmgs().find(x=>x.id===a.dataset.id); if(!e||!confirm(`Drop the return of ${e.name} sent by ${e.by}? Nothing is booked.`)) return; Object.assign(e,{status:'dropped',why:'dropped by '+S.user.name}); persist(true); render() },
     acDmgShow:()=>{ acDmgShow=a.dataset.t; render() },
     acCollShow:()=>{ acCollShow=a.dataset.t; render() },
+    printKit:async()=>{ const was=a.innerHTML; a.disabled=true; a.textContent='Getting it ready…';
+      try{ const r=await fetch('/api/print/kit',{headers:{'Authorization':'Bearer '+(window.regalBridge&&regalBridge.token()||'')}}); if(!r.ok) throw new Error((await r.json().catch(()=>({}))).error||('the site said '+r.status));
+        const u=URL.createObjectURL(await r.blob()), l=document.createElement('a'); l.href=u; l.download='Regal-print-setup.cmd'; document.body.appendChild(l); l.click(); l.remove(); setTimeout(()=>URL.revokeObjectURL(u),30000);
+        toast('Downloaded — open Regal-print-setup.cmd on this PC','ok') }
+      catch(e){ toast('The print helper could not be downloaded: '+e.message,'warn') }
+      a.disabled=false; a.innerHTML=was },
     collNew:()=>collNewModal({cid:+a.dataset.id||0}),
     collSend:()=>{ const id=+a.dataset.id; collNewModal({cid:id,nos:ptTicked('C',id)}) },
     collOpen:()=>collModal(a.dataset.no), collPrint:()=>collSheet(a.dataset.no),

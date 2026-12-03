@@ -2,7 +2,39 @@
 # Copies the helper to C:\RegalPrint, asks which of this PC's printers is for receipts and which for large
 # bills, starts the helper and makes it start by itself whenever this user signs in to Windows.
 # Run it again any time to choose other printers.
+# The folder carried from the main PC has Node.js in it. The one downloaded from the site does not (too big):
+# then Node.js and the helper's one package are fetched from the internet here.
+param([string]$RuntimeOnly = '')
 $ErrorActionPreference = 'Stop'
+$nodeVer = 'v24.21.0'
+function Get-Runtime($dir) {
+  $pkg = Join-Path $dir 'package.json'
+  if (-not (Test-Path $pkg)) { [IO.File]::WriteAllText($pkg, '{"name":"regal-print-helper","private":true,"type":"module","dependencies":{"puppeteer-core":"25.11.0"}}') }
+  $haveNode = Test-Path (Join-Path $dir 'node.exe')
+  $mods = Join-Path $dir 'node_modules\puppeteer-core\package.json'
+  if ($haveNode -and (Test-Path $mods)) { return }
+  if (-not [Environment]::Is64BitOperatingSystem) { throw 'this PC has 32-bit Windows; the helper needs 64-bit Windows' }
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  $tmp = Join-Path $dir '_node'
+  if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
+  New-Item -ItemType Directory -Force $tmp | Out-Null
+  $zip = Join-Path $tmp 'node.zip'
+  Write-Host '  Downloading Node.js from nodejs.org (about 36 MB) - this can take a few minutes ...'
+  (New-Object Net.WebClient).DownloadFile("https://nodejs.org/dist/$nodeVer/node-$nodeVer-win-x64.zip", $zip)
+  Write-Host '  Unpacking it ...'
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  [IO.Compression.ZipFile]::ExtractToDirectory($zip, $tmp)
+  $nd = Join-Path $tmp "node-$nodeVer-win-x64"
+  if (-not (Test-Path $mods)) {
+    Write-Host '  Fetching the rest of the helper ...'
+    $p = Start-Process -FilePath (Join-Path $nd 'npm.cmd') -ArgumentList 'install', '--omit=dev', '--no-audit', '--no-fund' -WorkingDirectory $dir -Wait -PassThru -WindowStyle Hidden `
+      -RedirectStandardOutput (Join-Path $dir 'npm-out.log') -RedirectStandardError (Join-Path $dir 'npm-err.log')
+    if (-not (Test-Path $mods)) { throw "the helper's package could not be fetched (see $dir\npm-err.log)" }
+  }
+  Copy-Item (Join-Path $nd 'node.exe') (Join-Path $dir 'node.exe') -Force
+  Remove-Item -Recurse -Force $tmp
+}
+if ($RuntimeOnly) { New-Item -ItemType Directory -Force $RuntimeOnly | Out-Null; Get-Runtime $RuntimeOnly; Write-Host 'runtime ready'; exit 0 }
 $from = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) 'helper'
 $to = 'C:\RegalPrint'
 $site = 'https://regalhw.lk'
@@ -50,6 +82,12 @@ Write-Host ''
 Write-Host '  Copying the helper to C:\RegalPrint ...'
 & robocopy $from $to /E /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { Write-Host '  The files could not be copied.' -ForegroundColor Red; Read-Host '  Press Enter to close'; exit 1 }
+try { Get-Runtime $to } catch {
+  Write-Host ''
+  Write-Host "  The helper could not be made ready: $($_.Exception.Message)" -ForegroundColor Red
+  Write-Host '  Check that this PC has the internet, then open the setup file again.'
+  Read-Host '  Press Enter to close'; exit 1
+}
 
 # 4. this PC's settings. No queue key here: this PC prints only its own bills.
 $cfg = [ordered]@{

@@ -11,8 +11,12 @@
 //   POST /api/print/:id/done   { ok, error, printer }          the helper says how it went(device key)
 //   GET  /api/print/queue      …                               what is waiting and what happened (till sign-in)
 //   GET  /api/print/status     …                               whether the helper is listening   (till sign-in)
+//   GET  /api/print/kit        …                               the print helper for another PC of the shop, as one
+//                             file to download and open there: Regal-print-setup.cmd       (till sign-in)
 import { Router } from 'express';
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { query, withTransaction, dbKind } from '../db.js';
 import { HttpError, asyncHandler } from '../lib/errors.js';
 import { regalAuth } from './regal.js';
@@ -209,6 +213,50 @@ r.get('/status', regalAuth, asyncHandler(async (_req, res) => {
   const { rows: [w] } = await query(`SELECT count(*)::int AS waiting FROM print_jobs WHERE status IN ('waiting','taken')`);
   const h = await helperState();
   res.json({ ok: true, helper: h.alive, seenSecondsAgo: h.ago, printers: h.printers, waiting: w.waiting, wrongKey: h.wrongKey });
+}));
+
+/* The print helper for another PC (3 Dec 2026, the owner: "able to download from the site"). One .cmd file: it
+   carries the helper's own files inside it, unpacks them to the PC's temp folder and runs the same setup the
+   carried folder runs (tools/print-agent/kit/setup.ps1). Node.js and the one package the helper needs are too big
+   to carry, so the setup fetches them from the internet on that PC. Nothing in it is secret: no key, no password. */
+const KIT_DIR = fileURLToPath(new URL('../../tools/print-agent/', import.meta.url));
+const KIT_FILES = [['setup.ps1', 'kit/setup.ps1'], ['helper\\start.cmd', 'kit/start.cmd'], ['helper\\agent.mjs', 'agent.mjs'],
+  ['helper\\print-image.ps1', 'print-image.ps1'], ['helper\\print-raw.ps1', 'print-raw.ps1']];
+const KIT_HEAD = [
+  '@echo off',
+  'rem Regal Hardware print helper: open this file on the PC that should print on its own printers.',
+  'title Regal print helper setup',
+  'setlocal',
+  'set "KIT=%TEMP%\\Regal-print-setup"',
+  'set "SELF=%~f0"',
+  'if exist "%KIT%" rmdir /s /q "%KIT%"',
+  'echo.',
+  'echo   Unpacking the print helper ...',
+  `powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=@{};$n='';foreach($l in [IO.File]::ReadAllLines($env:SELF)){if($l.StartsWith('::FILE ')){$n=$l.Substring(7);$d[$n]=New-Object Text.StringBuilder}elseif($n){[void]$d[$n].Append($l)}};foreach($k in $d.Keys){$p=Join-Path $env:KIT $k;[void](New-Item -ItemType Directory -Force (Split-Path $p));[IO.File]::WriteAllBytes($p,[Convert]::FromBase64String($d[$k].ToString()))}"`,
+  'if not exist "%KIT%\\setup.ps1" (',
+  '  echo   The helper could not be unpacked. Download it again from the site.',
+  '  pause',
+  '  exit /b 1',
+  ')',
+  'if defined REGAL_KIT_UNPACK_ONLY exit /b 0',
+  'powershell -NoProfile -ExecutionPolicy Bypass -File "%KIT%\\setup.ps1"',
+  'exit /b',
+];
+export function printKit() {
+  const out = KIT_HEAD.slice();
+  for (const [as, from] of KIT_FILES) {
+    out.push('::FILE ' + as);
+    const b64 = fs.readFileSync(KIT_DIR + from).toString('base64');
+    for (let i = 0; i < b64.length; i += 120) out.push(b64.slice(i, i + 120));
+  }
+  return out.join('\r\n') + '\r\n';
+}
+r.get('/kit', regalAuth, asyncHandler(async (_req, res) => {
+  let body; try { body = printKit() } catch (e) { throw new HttpError(500, 'The print helper is not on this server: ' + e.message) }
+  res.setHeader('Content-Type', 'application/octet-stream');
+  res.setHeader('Content-Disposition', 'attachment; filename="Regal-print-setup.cmd"');
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(Buffer.from(body, 'latin1'));
 }));
 
 export default r;
