@@ -23,6 +23,9 @@ import { pendingOrders, shopBooks } from './shop.js';
 
 const r = Router();
 
+/* Today as the shop's calendar has it (3 Dec 2026). It was the day in London: from midnight to half past five
+   in the morning "today's bills" and "cheques dated today" were still yesterday's. */
+const shopDay = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Colombo' });
 const money = (n) => 'Rs ' + Math.round(+n || 0).toLocaleString('en-US');
 const say = (text, end = true) => ({
   version: '1.0',
@@ -135,7 +138,7 @@ r.post('/', asyncHandler(async (req, res) => {
     // whoever is standing there asking the same thing after you have gone
     if (said !== cfg.word) return res.json(say('Not without the word.'));
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = shopDay();
     const sales = (S.sales || []).filter(s => s.date === today);
     const took = sales.reduce((a, s) => a + (+s.total || 0), 0);
     const what = (slot(body, 'what') || '').toLowerCase();
@@ -172,7 +175,7 @@ r.post('/', asyncHandler(async (req, res) => {
         : `${rows.length} bills on hold`);
     }
     if (cfg.sayCheques) {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = shopDay();
       const due = (S.cheques || []).filter(c => c.dir === 'ISSUED'
         && ['ISSUED', 'PRINTED'].includes(c.status) && String(c.date).slice(0, 10) === today);
       if (due.length) bits.push(`${due.length} of our cheque${due.length === 1 ? '' : 's'} dated today`);
