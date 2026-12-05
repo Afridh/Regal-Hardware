@@ -488,6 +488,32 @@ r.get('/q/:id', asyncHandler(async (req, res) => {
   } });
 }));
 
+/* A payment's slip by its link (regalhw.lk/r/…, 5 Dec 2026): what was paid, how, and what is left, with the shop's
+   thanks. The link is random like a bill's, and it is one link for the whole payment however many parts it came in. */
+r.get('/r/:id', asyncHandler(async (req, res) => {
+  const id = String(req.params.id || '').replace(/[^a-z0-9]/gi, '').toLowerCase();
+  if (id.length < 6) throw new HttpError(404, 'That link is not a payment slip');
+  const data = await books();
+  const S = data?.S || {}, CFG = data?.CFG || {};
+  const ps = (S.payments || []).filter(p => p && p.dir === 'IN' && String(p.link || '').toLowerCase().endsWith('/r/' + id));
+  if (!ps.length) throw new HttpError(404, 'That slip is not here — the link may be old, or mistyped');
+  const p0 = ps[0], cust = (S.customers || []).find(c => c.id === p0.customerId);
+  const sh = CFG.shop || {};
+  const logo = /^(data:image\/|https?:\/\/|\/)/.test(String(sh.logo || '')) ? sh.logo : '/regal-logo.png';
+  const acc = (ps.find(p => p.acc) || {}).acc || null;
+  const num = (v) => +(+v || 0).toFixed(2);
+  res.json({ ok: true, slip: {
+    receipts: ps.map(p => ({ no: p.no, method: p.method, amount: num(p.amount), ref: p.method === 'CHEQUE' ? String(p.ref || '') : '',
+      chqDate: p.chq && p.chq.date || '', chqBank: p.chq && p.chq.bank || '' })),
+    voucher: p0.voucher || '', date: p0.date, by: p0.by || '', amount: num(ps.reduce((a, p) => a + (+p.amount || 0), 0)),
+    against: [...new Set(ps.flatMap(p => p.against || []))].map(String).slice(0, 40),
+    account: acc ? { prev: num(acc.prev), paid: num(acc.paid), owed: num(acc.owed), held: num(acc.held) } : null,
+    customer: cust && cust.id !== 1 ? { name: cust.name, code: cust.code, owes: owesOf(S, cust.id),
+      page: pageOpen(S, CFG, cust) ? '/my' + (cust.pkey ? '/' + String((cust.code || '') + '.' + cust.pkey).toLowerCase() : '') : null } : null,
+    shop: { name: sh.name || 'Regal Hardware', phone: sh.phone || '', land: sh.land || '', addr: sh.addr || '', web: sh.web || '', logo, sinhala: sh.sinhala || '' },
+  } });
+}));
+
 /* "See every bill and payment" on a bill whose customer's page is not open: the ask goes to the shop's
    Approvals (the same as asking from the page itself); the bill link is theirs, so no code is needed to ask. */
 r.post('/b/:id/ask-open', asyncHandler(async (req, res) => {

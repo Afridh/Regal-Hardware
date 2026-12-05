@@ -7109,7 +7109,7 @@ function receiveCustomer({customerId,amount,method,bank,ref,against=[],date=D(to
  for(const s of [...chosen,...rest]){ const a=Math.min(rem,s.balance); s.balance=+(s.balance-a).toFixed(2); s.paid+=a; rem-=a; if(rem<=0)break }
   const c=C(customerId);
   notify('money',`${fmt(amount)} taken from ${c.name}${advance>0?' · '+fmt(advance)+' held as credit':''}`,'receipts');
-  if(CFG.msg.autoReceipt&&!quiet) sms(reach(c),tpl('paymentReceived',{amount:fmt(amount),receipt:rv.no,customer:c.name,outstanding:fmt(partyBal('C',c.id))}));
+  if(CFG.msg.autoReceipt&&!quiet) sms(reach(c),tpl('paymentReceived',{amount:fmt(amount),receipt:rv.no,customer:c.name,outstanding:fmt(partyBal('C',c.id)),link:''}));
   return rv;
 }
 /* which changes a cheque may go through — anything else is refused, and the
@@ -7695,7 +7695,7 @@ const CFG={
     text:'Here is your quotation.\nQuotation No: {quote}\nAmount: {total}\nPrices hold good until {until}.\nSee it: {link}'},
   billLink:{label:'Resending a bill link',vars:'{shop} {invoice} {total} {balance} {link}',
     text:'Here is your bill.\nBill No: {invoice}\nAmount: {total}{balancePart}\nClick the link below to see your invoice:\n{link}'},
-  paymentReceived:{label:'Payment received',vars:'{shop} {amount} {receipt} {outstanding} {customer}',
+  paymentReceived:{label:'Payment received',vars:'{shop} {amount} {receipt} {outstanding} {customer} {link}',
     text:'Thank you, we have received your payment.\nAmount: {amount}\nReceipt No: {receipt}\nBalance now: {outstanding}'},
   statement:{label:'Customer statement',vars:'{shop} {customer} {count} {outstanding} {link}',
     text:'Here is your account summary.\nAccount: {customer}\nUnpaid bills: {count}\nTotal outstanding: {outstanding}\nView details: {link}'},
@@ -8471,6 +8471,10 @@ function settings(){
      <h2>Which bill goes out</h2>
      <div class="grid3">${pick('done.cashDefault','Cash bill, usually')}${pick('done.creditDefault','Credit bill, usually')}<div class="muted" style="grid-column:1/-1;margin-top:-6px">A credit bill always prints as the large A5 — never the 80mm receipt.</div>
       <div class="f"><label>&nbsp;</label>${fld('done.askSize','','Ask which bill each time (Enter takes the usual one)','check')}</div></div>
+     <h2 style="margin-top:14px">After a customer payment</h2>
+     <div class="grid3" style="align-items:end"><div class="f"><label>Which slip</label><select data-set="done.paySlip">
+       ${[['ask','Ask each time'],['a5','Large slip (A5) — always'],['r80','Small slip (80mm) — always'],['sms','Online slip — text the link, no paper'],['none','No print']].map(o=>`<option value="${o[0]}" ${(CFG.done.paySlip||'ask')===o[0]?'selected':''}>${o[1]}</option>`).join('')}</select></div>
+      <div class="muted" style="grid-column:span 2">When a customer pays on their account. Asked each time, Enter takes the large slip. The "payment received" text carries a link to the slip online, whichever is picked.</div></div>
      <div class="grid3" style="align-items:end">
       <div class="f" style="grid-column:span 2"><label>Credit bills</label><label class="chk"><input type="checkbox" data-set="done.creditPrint" ${CFG.done.creditPrint!==false?'checked':''}> Always print the A5 — also when the e-bill is texted (only "No print" on the bill stops it)</label></div>
       <div class="f"><label>Copies of a credit bill</label><select data-set="done.creditCopies">${[[1,'1 — the bill'],[2,'2 — the bill and a COPY for the shop']].map(([n,t])=>`<option value="${n}" ${(+CFG.done.creditCopies||1)===n?'selected':''}>${t}</option>`).join('')}</select></div></div>
@@ -26103,7 +26107,7 @@ function applyApproval(a){
       const rvs=(d.parts||[]).map(p=>receiveCustomer({customerId:c.id,amount:+p.amount,method:p.method,bank:p.bank,ref:p.ref,chq:p.chq,against:d.against||[],date:d.date||D(today),quiet:true}));
       if(d.chqMeta){ const ch=S.cheques.at(-1); if(ch) Object.assign(ch,d.chqMeta,{recvDate:d.date||D(today),manual:true}) }
       rvs.forEach(rv=>{ if(rv) rv.takenBy=a.by });
-      payTexts(rvs,{customer:d.sms!==false});
+      paySlipLink(rvs); payTexts(rvs,{customer:d.sms!==false});
       setTimeout(()=>{ try{ receiptVoucherCombined(rvs,true,true) }catch(e){} },80);
       break }
     case 'supPay':{ const sp=SU(d.supplierId); if(!sp) throw new Error('Supplier no longer exists');
@@ -28324,8 +28328,8 @@ function custPayModal(id,pre){
       if(payGate('custPay',`Payment from ${escM(c?c.name:'customer')}: ${fmt(sum)}`,payWhat(parts)+(sel.size?' · against '+[...sel].map(escM).join(', '):''),
         {customerId:id,amount:+sum.toFixed(2),parts:JSON.parse(JSON.stringify(parts)),against:[...sel],date:D(today),sms:smsOn})){ m.remove(); render(); return } }
     const rvs=parts.map(p=>receiveCustomer({customerId:id,amount:p.amount,method:p.method,bank:p.bank,ref:p.ref,chq:p.chq,against:[...sel],quiet:true}));
-    payTexts(rvs,{customer:smsOn});
-    m.remove(); render(); receiptVoucherCombined(rvs,true);
+    paySlipLink(rvs);
+    m.remove(); render(); paySlipAsk(rvs,{sms:smsOn});
   };
   const bind=()=>{
     const iq=g('#iq'); iq.oninput=ev=>{q=ev.target.value;draw(()=>{const n=g('#iq');n.focus();n.setSelectionRange(n.value.length,n.value.length)})};
@@ -28362,18 +28366,119 @@ function custPayModal(id,pre){
 /* The texts for a payment taken, once for the whole of it however many parts it came in (1 Nov 2026):
    the customer's receipt (when "text the receipt" is ticked and they have a mobile), and the owner's own
    copy on the owner's mobile (Settings → Messages, "Payments taken"). Returns who was texted. */
-function payTexts(rvs,{customer=true}={}){
+function payTexts(rvs,{customer=true,force=false}={}){
   rvs=(rvs||[]).filter(Boolean); if(!rvs.length) return {};
   const c=C(rvs[0].customerId); if(!c) return {};
   const amount=rvs.reduce((a,r)=>a+(+r.amount||0),0), receipt=rvs.map(r=>r.no).join(', '), owes=fmt(partyBal('C',c.id));
   const how=[...new Set(rvs.map(r=>({CASH:'cash',CHEQUE:'cheque',CARD:'card',BANK:'bank transfer'})[r.method]||String(r.method).toLowerCase()))].join(' + ');
   const out={};
-  if(customer&&CFG.msg.autoReceipt&&reach(c)){ sms(reach(c),tpl('paymentReceived',{amount:fmt(amount),receipt,customer:c.name,outstanding:owes})); out.customer=reach(c) }
+  const link=rvs[0].link||'';
+  if(customer&&(force||CFG.msg.autoReceipt)&&reach(c)){ let body=tpl('paymentReceived',{amount:fmt(amount),receipt,customer:c.name,outstanding:owes,link});
+    if(link&&!body.includes(link)){ body+='\nSee your slip: '+link; if(tpl.last) tpl.last.body=body }   // sms() knows a template by its words
+    sms(reach(c),body); out.customer=reach(c) }
   const own=String((CFG.shop&&CFG.shop.owner)||'').split(/[,;\s]+/)[0].replace(/\D/g,'');
   const same=c.phone&&String(c.phone).replace(/\D/g,'').slice(-9)===own.slice(-9);
   if(own&&CFG.msg.ownerPays!==false&&!same&&amount>=(+CFG.msg.ownerPayMin||0)){
     try{ sms(own,tpl('ownerPay',{amount:fmt(amount),receipt,customer:c.name,how,by:rvs[0].takenBy||rvs[0].by||S.user.name,outstanding:owes}),'owner'); out.owner=own }catch(e){} }
   return out;
+}
+/* ==================== AFTER A CUSTOMER PAYMENT: WHICH SLIP (5 Dec 2026, the owner asked) ====================
+   "In the payment I want an option like the end of the billing: large, or small, or no print, or an online slip."
+   The payment is already in the books when this is asked — the question is only about the paper:
+     large  — the A5 receipt voucher, as before;
+     small  — the same receipt on the 80mm roll;
+     online — nothing printed: the customer is texted the link to their slip (regalhw.lk/r/…), a thank-you page;
+     none   — nothing printed.
+   Every payment gets its slip link, and the "payment received" text carries it whichever is picked.
+   Settings → Finishing a bill → "After a customer payment" picks one for good instead of asking.
+   "No print" ticked on the payment window still means no print, with no question. */
+const slipLinkFor=()=>billLinkFor().replace('/b/','/r/');
+const npPeek=()=>!!(npAt&&Date.now()-npAt<20000);
+function paySlipLink(rvs){
+  rvs=(rvs||[]).filter(Boolean); if(!rvs.length) return '';
+  if(rvs[0].link) return rvs[0].link;
+  const link=slipLinkFor(); let acc=null; try{ acc=rvAccount(rvs) }catch(e){}
+  // one link for the whole payment, however many parts; the account as it stood is kept with it for the page
+  rvs.forEach((rv,i)=>{ rv.link=link; const p=S.payments.find(x=>x.no===rv.no&&x.dir==='IN'); if(p){ p.link=link; if(acc&&!i) p.acc=acc } });
+  return link;
+}
+function receiptSlip80(rvs){
+  const r0=rvs[0], c=C(r0.customerId)||{name:'—'}, SH=CFG.shop||{}, B=CFG.bill||{}, a=rvAccount(rvs), e=noteEsc;
+  const sc=Math.max(0.6,Math.min(2,(+B.r80Scale||100)/100));
+  const against=[...new Set(rvs.flatMap(r=>r.against||[]))];
+  const how=r=>[RVX_HOW[r.method]||r.method, r.method==='CHEQUE'&&r.ref?'No '+r.ref:(r.ref||''), r.chq&&r.chq.bank||'', r.chq&&r.chq.date?'dated '+r.chq.date:''].filter(Boolean).join(' · ');
+  const tot=(l,v,bold)=>`<div class="sb-tot${bold?' bold':''}"><span>${l}</span><i>:</i><b>${money2(v)}</b></div>`;
+  return `<div class="print r80 sb80 payslip" data-scale="${sc}" style="zoom:${sc};width:calc(302px / ${sc});font-family:${billFontCss(B.r80Font)};${r80SizeVars()}">
+   <div class="sb-name">${e(SH.name||'REGAL HARDWARE')}</div>
+   <div class="sb-addr">${e((SH.addr||'').toUpperCase())}</div>
+   <div class="sb-phone">${e(SH.phone||'')}</div>
+   <div style="text-align:center;font-weight:800;font-size:16px;letter-spacing:.12em;border:2px solid #000;padding:3px 0;margin:4px 0 6px">PAYMENT RECEIPT</div>
+   <div class="sb-kv"><span>Receipt No :</span><b>${e(rvs.map(r=>r.no).join(', '))}</b><span>${e(r0.date)}</span></div>
+   <div class="sb-kv"><span>Voucher :</span><b>${e(r0.voucher||'')}</b><span></span></div>
+   <div class="sb-kv"><span>Customer :</span><b>${e(String(c.name||'').toUpperCase())}</b><span>${e(c.phone||'')}</span></div>
+   ${against.length?`<div class="sb-kv"><span>Against :</span><b>${e(against.join(', '))}</b><span></span></div>`:''}
+   <div class="sb-rule"></div>
+   ${rvs.map(r=>tot(e(how(r)),r.amount)).join('')}
+   <div class="sb-rule"></div>
+   ${tot('Previous balance',a.prev)}${tot('PAID NOW',a.paid,true)}${tot('Balance outstanding',a.owed,true)}
+   ${a.held>0.005?`<div style="margin-top:2px">${money2(a.held)} more than was owed — kept as your credit.</div>`:''}
+   <div class="sb-rule"></div>
+   <div>${words(a.paid)} Rupees Only</div>
+   <div class="sb-sign" style="margin-top:26px"><span>Received By (${e(r0.by||S.user.name)})</span><span>Customer</span></div>
+   <div class="sb-foot" style="text-align:center">Thank you for your payment.${rvs.some(r=>r.method==='CHEQUE')?' Cheques are credited once they clear.':''}${r0.link?`<br>Your slip online: <b>${e(r0.link)}</b>`:''}</div>
+  </div>`;
+}
+function paySlipGo(rvs,k,o={}){
+  rvs=(rvs||[]).filter(Boolean); if(!rvs.length) return;
+  const first=rvs[0], c=C(first.customerId)||{}, total=+rvs.reduce((a,r)=>a+(+r.amount||0),0).toFixed(2), no=first.voucher||first.no;
+  if(k==='sms'&&!reach(c)) k='a5';
+  if(!['a5','r80','sms','none'].includes(k)) k='a5';
+  const sent=payTexts(rvs,{customer:k==='sms'||o.sms!==false,force:k==='sms'});
+  if(k==='a5') return receiptVoucherCombined(rvs,true);
+  // the voucher as a PDF by email, when that is on, goes whatever the paper
+  try{ const mail=receiptMail(c,no,first.date,total,true); if(mail.auto) mailPaperAuto({...mail,inner:receiptSheet(rvs)}) }catch(e){}
+  if(k==='r80'){ const inner=receiptSlip80(rvs); printPaper(printDocument(inner,'r80'),'r80',no,()=>paperFallback(inner,'r80')); return }
+  if(k==='sms') return toast(sent.customer?`Online slip ${reachWord(c)} to ${c.name} — ${first.link}`:`Receipt ${no} saved — the slip could not be sent`,sent.customer?'ok':'warn');
+  toast(`Receipt ${no} saved — not printed. It can be printed later from the customer's page.`,'ok');
+}
+function paySlipAsk(rvs,o={}){
+  rvs=(rvs||[]).filter(Boolean); if(!rvs.length) return;
+  const first=rvs[0], c=C(first.customerId)||{}, total=+rvs.reduce((a,r)=>a+(+r.amount||0),0).toFixed(2);
+  paySlipLink(rvs);
+  if(npPeek()){ payTexts(rvs,{customer:o.sms!==false}); return receiptVoucherCombined(rvs,true) }   // "No print" ticked on the window: the voucher is kept, nothing asked
+  const mode=CFG.done.paySlip||'ask';
+  if(mode!=='ask') return paySlipGo(rvs,mode,o);
+  const can=!!reach(c), owes=partyBal('C',c.id);
+  const opts=[['a5','1','Large slip','A5 receipt voucher'],['r80','2','Small slip','80mm receipt roll'],
+    ['sms','3','Online slip',can?`thank-you link ${c.phone?'texted to '+maskP(c.phone):'emailed to '+reach(c)}`:'no mobile or email on file'],
+    ['none','4','No print','the payment is saved — nothing printed']];
+  const valid=opts.filter(x=>x[0]!=='sms'||can).map(x=>x[0]);
+  let cur=valid.includes(CFG.done.payDefault)?CFG.done.payDefault:'a5', went=false;
+  const IC={r80:'M7 3h10v18l-2-1.5L13 21l-2-1.5L9 21l-2-1.5zM9 8h6M9 12h6',a5:'M6 2h9l5 5v15H6zM14 2v6h6M9 13h8M9 17h8',sms:'M4 4h16v12H8l-4 4zM8 9h8M8 12h5',none:'M6 6l12 12M18 6L6 18'};
+  const m=modal(`<div class="sizeq redcard payslipq"><h2>${noteEsc(first.no)} — payment from ${noteEsc(c.name||'')} · ${fmt(total)}<span class="sz-tag ${owes>0.005?'cr':''}">${owes>0.005?fmt(owes)+' still owed':'✓ Settled'}</span></h2>
+   <div class="muted">The payment is saved. Which slip? Enter takes the one marked · ◄ ► to move · or 1 2 3 4 (4 and Esc are no print)</div>
+   <div class="billpick">${opts.map(([k,n,l,sub])=>`<button class="pick ${k===cur?'def on':''}" data-slip="${k}" ${valid.includes(k)?'':'disabled'}>
+     <i>${n}</i><svg class="sz-ic" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${IC[k]}"/></svg><b>${l}</b><span>${noteEsc(sub)}</span>${k===cur?'<em>selected</em>':''}</button>`).join('')}</div>
+   ${can&&o.sms!==false&&CFG.msg.autoReceipt?`<div class="muted" style="margin-top:10px">The customer is ${reachWord(c)} "payment received" with the link to this slip, whichever you pick.</div>`:''}
+   </div>`);
+  const setCur=k=>{ if(!valid.includes(k)) return; cur=k;
+    m.querySelectorAll('[data-slip]').forEach(b=>{ const on=b.dataset.slip===cur; b.classList.toggle('def',on); b.classList.toggle('on',on);
+      const em=b.querySelector('em'); if(on){ if(!em) b.insertAdjacentHTML('beforeend','<em>selected</em>'); b.focus() } else if(em) em.remove() }) };
+  const stop=()=>document.removeEventListener('keydown',key,true);
+  const go=k=>{ if(went) return; went=true; stop(); rm(); paySlipGo(rvs,valid.includes(k)?k:'none',o) };
+  const key=ev=>{
+    if(!document.body.contains(m)){ stop(); if(!went){ went=true; paySlipGo(rvs,'none',o) } return }   // closed some other way: the texts still go
+    const k=ev.key, eat=()=>{ ev.preventDefault(); ev.stopPropagation(); if(ev.stopImmediatePropagation) ev.stopImmediatePropagation() };
+    if(k==='ArrowLeft'||k==='ArrowUp'||k==='ArrowRight'||k==='ArrowDown'){ eat(); const i=Math.max(0,valid.indexOf(cur)), d=(k==='ArrowLeft'||k==='ArrowUp')?-1:1; return setCur(valid[(i+d+valid.length)%valid.length]) }
+    if(k==='Enter'){ eat(); if(ev.repeat) return; return go(cur) }          // the Enter that took the money, still held, does not pick
+    if(/^[1-4]$/.test(k)){ const x=opts.find(y=>y[1]===k); if(x&&valid.includes(x[0])){ eat(); go(x[0]) } return }
+    if(k==='Escape'){ eat(); return go('none') }
+  };
+  document.addEventListener('keydown',key,true);
+  const rm0=m.remove.bind(m), rm=()=>{ stop(); rm0() };
+  m.remove=()=>{ rm(); if(!went){ went=true; paySlipGo(rvs,'none',o) } };   // the ✕ or a click outside is "no print"
+  m.querySelectorAll('[data-slip]').forEach(b=>b.onclick=()=>go(b.dataset.slip));
+  (m.querySelector('.pick.def')||m).focus();
 }
 /* one voucher for a payment that came in parts */
 function receiptVoucherCombined(rvs,fresh,ask){

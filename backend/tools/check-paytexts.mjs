@@ -37,6 +37,7 @@ const pay = async (smsOn, noPrint) => {
   // card 500 first, then cash 1,000 and Enter, which finishes (3 Nov 2026: Enter takes the cash and completes)
   await pg.keyboard.press('F9'); await wait(200); await pg.$eval('#sfAmt', el => { el.value = '500' }); await pg.click('#sfOk'); await wait(200);          // card 500
   await pg.$eval('#ra', el => { el.value = '1000'; el.dispatchEvent(new Event('input')) }); await pg.focus('#ra'); await pg.keyboard.press('Enter'); await wait(500);   // cash 1,000, done
+  if (await pg.$('.payslipq')) { await pg.keyboard.press('Enter'); await wait(500) }   // 5 Dec 2026: which slip? Enter is the large one
   return pg.evaluate(() => ({ msgs: window.eval('S').messages.slice(0, window.eval('S').messages.length - window.__msgs0).map(m => ({ to: m.to, body: m.body })), printed: window.__printed.slice(),
     focus: document.activeElement && document.activeElement.className, voucher: !!document.querySelector('.voucher, .rvx') }));
 };
