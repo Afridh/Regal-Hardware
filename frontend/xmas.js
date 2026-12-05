@@ -1,5 +1,5 @@
 /* The Christmas look for regalhw.lk (5 Dec 2026, the owner asked): snow falling over the page, a string of
-   lights under the header, and a small greeting. Shared by the shop's front page (store.html) and the classic
+   lights under the header, a small greeting, and Santa — crossing in his sleigh and looking up from the corner. Shared by the shop's front page (store.html) and the classic
    page (shop.html):   <script src="/xmas.js" defer></script>
 
    It switches itself on from 1 December to 1 January (the shop's own date, Asia/Colombo) and off again after.
@@ -40,7 +40,23 @@
     '.xm-tog{order:-1;border:0;width:40px;height:40px;border-radius:50%;cursor:pointer;font-size:19px;line-height:1;padding:0;color:#fff;background:#14532d;box-shadow:0 8px 20px rgba(0,0,0,.3),inset 0 0 0 1px rgba(255,255,255,.18);flex:none}' +
     '.xm-tog.off{background:#57534e;opacity:.8}' +
     '@media (max-width:760px){.xm-hi{left:10px;bottom:84px;font-size:12.5px}.xm-tog{width:36px;height:36px;font-size:17px}}' +
-    '@media print{.xm-snow,.xm-lights,.xm-hi{display:none!important}}';
+    '.xm-fly{position:fixed;left:0;top:0;z-index:46;pointer-events:none;will-change:transform;filter:drop-shadow(0 8px 10px rgba(0,0,0,.28))}' +
+    '.xm-fly svg,.xm-peek svg{display:block;width:100%;height:auto;overflow:visible}' +
+    '.xm-fly.rev svg{transform:scaleX(-1)}' +
+    '.xm-bob{animation:xmBob 1.5s ease-in-out infinite}@keyframes xmBob{0%,100%{transform:translateY(0) rotate(-1.5deg)}50%{transform:translateY(-7px) rotate(1.5deg)}}' +
+    '.xm-arm{transform-box:fill-box;transform-origin:0% 100%;animation:xmWave .55s ease-in-out infinite alternate}@keyframes xmWave{from{transform:rotate(-16deg)}to{transform:rotate(20deg)}}' +
+    '.xm-leg{transform-box:fill-box;transform-origin:50% 0%;animation:xmLeg .44s ease-in-out infinite alternate}@keyframes xmLeg{from{transform:rotate(-32deg)}to{transform:rotate(32deg)}}' +
+    '.xm-nose{animation:xmNose 1s ease-in-out infinite alternate}@keyframes xmNose{from{filter:drop-shadow(0 0 1px #ff2d2d)}to{filter:drop-shadow(0 0 6px #ff5a5a)}}' +
+    '.xm-say{position:absolute;white-space:nowrap;font:800 14px/1 system-ui,-apple-system,"Segoe UI",sans-serif;color:#8f1019;background:#fff;padding:7px 11px;border-radius:14px;box-shadow:0 6px 16px rgba(0,0,0,.25);opacity:0;transform:scale(.7);transition:opacity .25s,transform .25s cubic-bezier(.3,1.6,.5,1)}' +
+    '.xm-say.on{opacity:1;transform:none}' +
+    '.xm-fly .xm-say{top:-22px;left:24%}.xm-fly.rev .xm-say{left:auto;right:24%}' +
+    '.xm-peek{position:fixed;right:42px;bottom:0;width:96px;z-index:55;pointer-events:none;transform:translateY(108%);transition:transform .75s cubic-bezier(.3,1.35,.5,1);filter:drop-shadow(0 6px 10px rgba(0,0,0,.3))}' +
+    '.xm-peek.up{transform:translateY(24%)}.xm-peek .xm-say{top:-8px;right:82%}' +
+    '.xm-gift{position:fixed;left:0;top:0;width:18px;height:16px;margin:-8px 0 0 -9px;border-radius:3px;background:var(--g);z-index:46;pointer-events:none;box-shadow:0 3px 6px rgba(0,0,0,.3),inset 0 -5px 0 rgba(0,0,0,.14)}' +
+    '.xm-gift:before{content:"";position:absolute;left:7px;top:0;bottom:0;width:4px;background:#ffe27a}' +
+    '.xm-gift:after{content:"";position:absolute;left:3px;top:-5px;width:12px;height:6px;border:2px solid #ffe27a;border-bottom:0;border-radius:8px 8px 0 0;box-sizing:border-box}' +
+    '@media (max-width:760px){.xm-peek{right:10px;bottom:58px;width:74px}.xm-say{font-size:12.5px;padding:6px 9px}}' +
+    '@media print{.xm-snow,.xm-lights,.xm-hi,.xm-fly,.xm-peek,.xm-gift{display:none!important}}';
   document.head.appendChild(css);
 
   var COLOURS = ['#ff3b3b', '#ffc531', '#33d17a', '#4cc3ff', '#ff7ad9'];
@@ -103,8 +119,82 @@
     if (document.hidden) { cancelAnimationFrame(raf); raf = 0; } else if (!raf) { stopSnow(); if (on) startSnow(); }
   });
 
+  /* ---- Santa (5 Dec 2026, the owner: "can't we add a santa, crossing the page and doing actions") ----
+     Two acts, turn about, about every twenty seconds while the page is being looked at:
+       the flight — the sleigh and two reindeer cross the sky, one way then the other; Santa waves, says
+                    "Ho ho ho!" and drops a few presents that fall down the page;
+       the peek   — Santa comes up at the bottom corner, waves, wishes a merry Christmas and ducks down again.
+     Drawn here as SVG, nothing downloaded. Not shown to a device that asks for less motion. */
+  var SANTA = '<g>' +
+    '<path d="M6 104 Q6 62 30 62 Q54 62 54 104Z" fill="#c8102e"/><path d="M27 62h6v42h-6z" fill="#fff"/>' +
+    '<path d="M6 86h48v8H6z" fill="#1f1a17"/><rect x="24" y="84" width="12" height="12" rx="2" fill="none" stroke="#f4c430" stroke-width="2.5"/>' +
+    '<g class="xm-arm"><path d="M46 70 L62 50" stroke="#c8102e" stroke-width="10" stroke-linecap="round" fill="none"/><path d="M57 58 L61 52" stroke="#fff" stroke-width="11" stroke-linecap="round"/><circle cx="64" cy="46" r="5.5" fill="#14532d"/></g>' +
+    '<circle cx="30" cy="37" r="13.5" fill="#f6c9a8"/>' +
+    '<path d="M16 38 Q14 64 30 69 Q46 64 44 38 Q37 47 30 44.5 Q23 47 16 38Z" fill="#fff"/>' +
+    '<ellipse cx="25" cy="43.5" rx="6" ry="3" fill="#fff"/><ellipse cx="35" cy="43.5" rx="6" ry="3" fill="#fff"/>' +
+    '<circle cx="30" cy="40" r="2.6" fill="#e2877a"/><circle cx="24.5" cy="35" r="1.7" fill="#2a1d18"/><circle cx="35.5" cy="35" r="1.7" fill="#2a1d18"/>' +
+    '<circle cx="20.5" cy="40" r="2.4" fill="#f3a99b" opacity=".7"/><circle cx="39.5" cy="40" r="2.4" fill="#f3a99b" opacity=".7"/>' +
+    '<path d="M13 28 Q27 -6 47 26Z" fill="#c8102e"/><path d="M38 9 Q55 6 55 23" stroke="#c8102e" stroke-width="7.5" fill="none" stroke-linecap="round"/>' +
+    '<circle cx="55" cy="26" r="5" fill="#fff"/><rect x="9" y="23" width="42" height="9" rx="4.5" fill="#fff"/></g>';
+  function deer(lead) {
+    var leg = function (x, d) { return '<path class="xm-leg" style="animation-delay:' + d + 's" d="M' + x + ' 46 v19" stroke="#6f4520" stroke-width="3.6" stroke-linecap="round"/>'; };
+    return leg(17, 0) + leg(25, -.22) + leg(37, -.22) + leg(45, 0) +
+      '<ellipse cx="31" cy="40" rx="21" ry="10" fill="#8b5a2b"/><path d="M11 36 q-6 -3 -5 -8" stroke="#8b5a2b" stroke-width="4" fill="none" stroke-linecap="round"/>' +
+      '<path d="M46 37 L56 22" stroke="#8b5a2b" stroke-width="10" stroke-linecap="round"/><ellipse cx="59" cy="19" rx="9.5" ry="7" fill="#9a6632"/>' +
+      '<path d="M53 13 L49 2 M51.5 8 L45 6 M57 12.500 L61 1 M59 7 L65 5" stroke="#5b3a1a" stroke-width="2.2" fill="none" stroke-linecap="round"/>' +
+      '<circle cx="60" cy="17" r="1.4" fill="#1f1a17"/><circle cx="67.500" cy="20" r="' + (lead ? 3.4 : 2.4) + '" fill="' + (lead ? '#ff2d2d' : '#3a2413') + '"' + (lead ? ' class="xm-nose"' : '') + '/>' +
+      '<path d="M40 31 q6 5 12 -1" stroke="#c8102e" stroke-width="3" fill="none"/><circle cx="46" cy="35" r="2" fill="#f4c430"/>';
+  }
+  var SLEIGH = '<svg viewBox="0 0 330 124" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+    '<path d="M130 76 L196 58 L278 50" stroke="#5b3a1a" stroke-width="1.6" fill="none"/>' +
+    '<ellipse cx="42" cy="52" rx="19" ry="21" fill="#7a4a21"/><path d="M34 33 q8 -8 16 0" stroke="#f4c430" stroke-width="3" fill="none"/>' +
+    '<g transform="translate(60 4) scale(.64)">' + SANTA + '</g>' +
+    '<path d="M20 64 Q16 100 50 102 L112 102 Q132 102 132 82 L132 70 Q112 76 98 64 L60 64 Q50 64 46 54 L40 42 Q28 46 20 64Z" fill="#b00d24" stroke="#f4c430" stroke-width="2.4" stroke-linejoin="round"/>' +
+    '<path d="M36 84 q30 10 70 0" stroke="#f4c430" stroke-width="2" fill="none" opacity=".8"/>' +
+    '<path d="M22 114 L122 114 Q140 114 142 96" stroke="#f4c430" stroke-width="4" fill="none" stroke-linecap="round"/><path d="M44 102 v12 M100 102 v12" stroke="#f4c430" stroke-width="3"/>' +
+    '<g transform="translate(152 24)">' + deer(false) + '</g><g transform="translate(236 16)">' + deer(true) + '</g></svg>';
+  var PEEK = '<svg viewBox="0 0 76 108" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><g transform="translate(4 2)">' + SANTA + '</g></svg>';
+  var GIFTS = ['#e11d48', '#16a34a', '#2563eb', '#f59e0b', '#9333ea'];
+  var santaOn = false, santaT = [], santaEls = [], flights = 0, acts = 0;
+  function later(fn, ms) { var t = setTimeout(function () { santaT.splice(santaT.indexOf(t), 1); if (santaOn) fn(); }, ms); santaT.push(t); return t; }
+  function keep(el) { santaEls.push(el); document.body.appendChild(el); return el; }
+  function drop(el) { var i = santaEls.indexOf(el); if (i >= 0) santaEls.splice(i, 1); el.remove(); }
+  function gift(x, y) {
+    var g = keep(document.createElement('div')); g.className = 'xm-gift'; g.style.setProperty('--g', GIFTS[Math.floor(Math.random() * GIFTS.length)]);
+    var H = window.innerHeight, land = H - (window.innerWidth <= 760 ? 96 : 34), dx = (Math.random() - .5) * 90, spin = (Math.random() < .5 ? -1 : 1) * (200 + Math.random() * 260);
+    var a = g.animate([{ transform: 'translate(' + x + 'px,' + y + 'px) rotate(0deg)', opacity: 1 }, { transform: 'translate(' + (x + dx) + 'px,' + land + 'px) rotate(' + spin + 'deg)', opacity: 1, offset: .86 },
+      { transform: 'translate(' + (x + dx) + 'px,' + land + 'px) rotate(' + spin + 'deg)', opacity: 0 }], { duration: 2600 + Math.random() * 700, easing: 'cubic-bezier(.45,0,.9,.6)' });
+    a.onfinish = a.oncancel = function () { drop(g); };
+  }
+  function fly() {
+    var W = window.innerWidth, H = window.innerHeight, small = W <= 760, w = small ? 210 : 320, rev = flights++ % 2 === 1;
+    var el = keep(document.createElement('div')); el.className = 'xm-fly' + (rev ? ' rev' : ''); el.style.width = w + 'px';
+    el.innerHTML = '<div class="xm-bob">' + SLEIGH + '</div><div class="xm-say">Ho ho ho!</div>';
+    var top = (small ? .24 : .24) * H + Math.random() * H * .1, from = rev ? W + 20 : -w - 20, to = rev ? -w - 20 : W + 20, dur = Math.max(7500, Math.min(15000, (W + w) * 8.5));
+    var pts = [0, -26, 12, -20, 8, -30], kf = pts.map(function (dy, i) { return { transform: 'translate(' + (from + (to - from) * i / (pts.length - 1)) + 'px,' + (top + dy) + 'px)' }; });
+    var a = el.animate(kf, { duration: dur, easing: 'linear' });
+    a.onfinish = a.oncancel = function () { drop(el); };
+    var say = el.querySelector('.xm-say');
+    later(function () { say.classList.add('on'); }, dur * .22); later(function () { say.classList.remove('on'); }, dur * .5);
+    [.34, .5, .66].forEach(function (p) { later(function () { var r = el.getBoundingClientRect(); gift(r.left + r.width * (rev ? .86 : .14), r.top + r.height * .55); }, dur * p); });
+    return el;
+  }
+  function peek() {
+    var el = keep(document.createElement('div')); el.className = 'xm-peek';
+    el.innerHTML = PEEK + '<div class="xm-say">Merry Christmas!</div>';
+    var say = el.querySelector('.xm-say');
+    requestAnimationFrame(function () { requestAnimationFrame(function () { el.classList.add('up'); }); });
+    later(function () { say.classList.add('on'); }, 800); later(function () { say.classList.remove('on'); }, 4200);
+    later(function () { el.classList.remove('up'); }, 4700); later(function () { drop(el); }, 5600);
+    return el;
+  }
+  function nextAct() { if (document.hidden) return later(nextAct, 4000); (acts++ % 2 === 0 ? fly : peek)(); later(nextAct, 19000 + Math.random() * 6000); }
+  function startSanta() { if (calm || santaOn) return; santaOn = true; later(nextAct, 2200); }
+  function stopSanta() { santaOn = false; santaT.forEach(clearTimeout); santaT = []; santaEls.slice().forEach(function (e) { e.remove(); }); santaEls = []; }
+  window.rhXmas = { fly: function () { return santaOn && fly(); }, peek: function () { return santaOn && peek(); } };   // for the shop's own checks
+
   function apply() {
-    if (on) { if (!lights) addLights(); lights.style.display = ''; startSnow(); } else { if (lights) lights.style.display = 'none'; stopSnow(); }
+    if (on) { if (!lights) addLights(); lights.style.display = ''; startSnow(); startSanta(); } else { if (lights) lights.style.display = 'none'; stopSnow(); stopSanta(); }
     if (tog) { tog.className = 'xm-tog' + (on ? '' : ' off'); tog.title = on ? 'Turn the Christmas effect off' : 'Turn the Christmas effect on'; tog.setAttribute('aria-pressed', on ? 'true' : 'false'); }
   }
   function start() {
