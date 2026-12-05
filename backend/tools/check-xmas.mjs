@@ -34,7 +34,7 @@ const drawn = await pg.evaluate(() => { const c = document.querySelector('canvas
 ok(drawn > 50, 'the snow is really drawn', drawn + ' lit points');
 await shot(pg, 'xmas-desktop.png');
 // Santa: the flight with presents and stars, the walk with a present set down, and the peek
-const clear = () => pg.evaluate(() => { document.querySelectorAll('.xm-fly,.xm-walker').forEach(e => e.getAnimations().filter(a => !a.animationName).forEach(a => a.cancel())); document.querySelectorAll('.xm-fly,.xm-walker,.xm-peek').forEach(e => e.remove()) });
+const clear = () => pg.evaluate(() => { window.rhXmas.quiet(); document.querySelectorAll('.xm-fly,.xm-walker').forEach(e => e.getAnimations().filter(a => !a.animationName).forEach(a => a.cancel())); document.querySelectorAll('.xm-fly,.xm-walker,.xm-peek').forEach(e => e.remove()) });
 await clear();
 const f1 = await pg.evaluate(() => { const el = window.rhXmas.fly(); el.getAnimations().filter(a => !a.animationName).forEach(a => a.currentTime = a.effect.getTiming().duration * .4);
   const r = el.getBoundingClientRect(), moving = (sel) => [...el.querySelectorAll(sel)].filter(x => getComputedStyle(x).animationName !== 'none').length;
@@ -70,7 +70,7 @@ await pg.close();
 pg = await open('2026-12-20', '/', { vp: { width: 390, height: 800, isMobile: true, hasTouch: true } }); s = await look(pg);
 const over = await pg.evaluate(() => { const h = document.querySelector('.xm-hi').getBoundingClientRect(), t = document.querySelector('.tabs'); const r = t && getComputedStyle(t).position === 'fixed' ? t.getBoundingClientRect() : null; return { clear: !r || h.bottom <= r.top + 1, wide: document.documentElement.scrollWidth <= window.innerWidth + 1 } });
 ok(s.lights >= 6 && s.snow && over.clear && over.wide, 'on a phone too, clear of the bottom bar and no wider than the screen', s.lights + ' bulbs');
-await pg.evaluate(() => { document.querySelectorAll('.xm-fly').forEach(e => e.remove()); const el = window.rhXmas.fly(); el.getAnimations().filter(a => !a.animationName).forEach(a => a.currentTime = a.effect.getTiming().duration * .5); window.rhXmas.peek(); window.rhXmas.walk() }); await wait(1800);
+await pg.evaluate(() => { window.rhXmas.quiet(); const el = window.rhXmas.fly(); el.getAnimations().filter(a => !a.animationName).forEach(a => a.currentTime = a.effect.getTiming().duration * .5); window.rhXmas.peek(); window.rhXmas.walk() }); await wait(1800);
 ok(await pg.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'Santa does not make the phone page wider');
 await shot(pg, 'xmas-phone.png'); await pg.close();
 

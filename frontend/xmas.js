@@ -313,7 +313,8 @@
   function nextAct() { if (document.hidden) return later(nextAct, 4000); ORDER[acts++ % ORDER.length](); later(nextAct, 15000 + Math.random() * 5000); }
   function startSanta() { if (calm || santaOn) return; santaOn = true; later(nextAct, 2200); }
   function stopSanta() { santaOn = false; santaT.forEach(clearTimeout); santaT = []; santaI.forEach(clearInterval); santaI = []; santaEls.slice().forEach(function (e) { e.remove(); }); santaEls = []; }
-  window.rhXmas = { fly: function () { return santaOn && fly(); }, walk: function () { return santaOn && walk(); }, peek: function () { return santaOn && peek(); } };   // for the shop's own checks
+  function quiet() { var was = santaOn; stopSanta(); santaOn = was; flights = walks = acts = 0; }      // Santa waits to be asked: the checks call each act themselves
+  window.rhXmas = { quiet: quiet, fly: function () { return santaOn && fly(); }, walk: function () { return santaOn && walk(); }, peek: function () { return santaOn && peek(); } };   // for the shop's own checks
 
   function apply() {
     if (on) { if (!lights) addLights(); lights.style.display = ''; startSnow(); startSanta(); } else { if (lights) lights.style.display = 'none'; stopSnow(); stopSanta(); }
