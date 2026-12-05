@@ -507,7 +507,7 @@ r.get('/r/:id', asyncHandler(async (req, res) => {
       chqDate: p.chq && p.chq.date || '', chqBank: p.chq && p.chq.bank || '' })),
     voucher: p0.voucher || '', date: p0.date, by: p0.by || '', amount: num(ps.reduce((a, p) => a + (+p.amount || 0), 0)),
     against: [...new Set(ps.flatMap(p => p.against || []))].map(String).slice(0, 40),
-    account: acc ? { prev: num(acc.prev), paid: num(acc.paid), owed: num(acc.owed), held: num(acc.held) } : null,
+    account: acc ? { prev: num(acc.prev), paid: num(acc.paid), owed: num(acc.owed), held: num(acc.held), credit: num(acc.credit) } : null,
     customer: cust && cust.id !== 1 ? { name: cust.name, code: cust.code, owes: owesOf(S, cust.id),
       page: pageOpen(S, CFG, cust) ? '/my' + (cust.pkey ? '/' + String((cust.code || '') + '.' + cust.pkey).toLowerCase() : '') : null } : null,
     shop: { name: sh.name || 'Regal Hardware', phone: sh.phone || '', land: sh.land || '', addr: sh.addr || '', web: sh.web || '', logo, sinhala: sh.sinhala || '' },

@@ -110,6 +110,29 @@ await pg.$eval('#ra', el => { el.value = '40'; el.dispatchEvent(new Event('input
 ok(!s.asked && !s.printed.length && s.saved === 1 && s.msgs.length === 1 && s.msgs[0].body.includes(s.link), '"No print" ticked on the payment window: saved, nothing asked or printed, the text with its link still goes');
 await pg.evaluate(() => { try { localStorage.setItem('regal.noPrint', '0') } catch (e) {} document.querySelectorAll('.modal').forEach(m => m.remove()) });
 
+// 8b. paying more than is owed (6 Dec 2026, the owner: "nothing showing as over pay, the outstanding gets zero")
+const ov = await pg.evaluate(() => { const S = window.eval('S'), pb = window.eval('partyBal');
+  const x = S.customers.filter(y => y.id !== 1 && y.active !== false && pb('C', y.id) > 100 && !(+y.advance > 0)).sort((a, b) => pb('C', a.id) - pb('C', b.id))[0]; x.phone = '0775550000';
+  document.querySelectorAll('.modal').forEach(m => m.remove()); window.__printed = []; window.__msgs0 = S.messages.length; window.__pays0 = S.payments.length; window.eval('custPayModal')(x.id); return { id: x.id, owes: pb('C', x.id) } });
+await wait(300); await pg.$eval('#ra', (el, v) => { el.value = v; el.dispatchEvent(new Event('input')) }, String(ov.owes + 500)); await pg.focus('#ra'); await pg.keyboard.press('Enter'); await wait(500);
+s = await state();
+ok(/Overpaid/.test(s.title) && /500/.test(s.title), 'paying Rs 500 more than is owed: the question says "Overpaid Rs 500.00 — kept as credit"', s.title.replace(/\s+/g, ' ').slice(-70));
+await pg.keyboard.press('Enter'); await wait(600);
+let ovv = await pg.evaluate(() => (document.querySelector('.modal .rvx') || {}).innerText || ''); s = await state();
+ok(/OVERPAID/.test(ovv) && /500\.00/.test(ovv) && /Nothing is outstanding/.test(ovv), 'the voucher shows OVERPAID 500.00, not a bare zero', ovv.replace(/\s+/g, ' ').slice(180, 420));
+ok(s.msgs.some(m => m.to === '0775550000' && /overpaid/.test(m.body) && /500\.00 in credit/.test(m.body)), 'the text says the balance is nil and Rs 500 is in credit', JSON.stringify(s.msgs.map(m => m.body.split('\n')[4])));
+await shot(pg, 'payslip-overpaid.png');
+const linkOv = s.link;
+// and again with nothing owing at all: every rupee of it is over
+await pg.evaluate(c => { document.querySelectorAll('.modal').forEach(m => m.remove()); window.__printed = []; window.__msgs0 = window.eval('S').messages.length; window.__pays0 = window.eval('S').payments.length; window.eval('custPayModal')(c) }, ov.id); await wait(300);
+await pg.$eval('#ra', el => { el.value = '300'; el.dispatchEvent(new Event('input')) }); await pg.focus('#ra'); await pg.keyboard.press('Enter'); await wait(500); await pg.keyboard.press('Enter'); await wait(600);
+ovv = await pg.evaluate(() => (document.querySelector('.modal .rvx') || {}).innerText || ''); s = await state();
+ok(/PREVIOUS BALANCE\s*0\.00/.test(ovv) && /OVERPAID[^\d]*300\.00/.test(ovv) && /800\.00 held in all/.test(ovv), 'with nothing owing, Rs 300 paid shows as previous 0.00, overpaid 300.00, 800.00 held in all', ovv.replace(/\s+/g, ' ').slice(180, 470));
+const small = await pg.evaluate(no => { const S = window.eval('S'); return window.eval('receiptSlip80')([S.payments.find(p => p.no === no)]) }, s.no);
+ok(/OVERPAID/.test(small) && /300\.00/.test(small), 'the small slip says OVERPAID too');
+const lst = await pg.evaluate(id => { document.querySelectorAll('.modal').forEach(m => m.remove()); window.eval('custSel=' + id); window.eval('go')('customers'); return document.querySelector('main').innerText }, ov.id);
+ok(/800\.00 in credit/.test(lst) && /overpaid — Rs 800\.00 in credit/i.test(lst), 'the customers page shows the credit, in the list and under Outstanding');
+
 // 9. the page the link opens
 await pg.evaluate(() => window.eval('persist')(true)); await wait(2500);
 const idOf = l => l.split('/').pop();
@@ -128,6 +151,9 @@ const p5 = await ph.evaluate(() => document.body.innerText);
 ok(/200\.00/.test(p5) && /Cash/.test(p5) && /Card/.test(p5), 'a payment in two parts shows as one slip with both parts');
 await ph.goto(BASE + '/r/' + idOf(link3), { waitUntil: 'domcontentloaded' }); await wait(1200);
 ok(/150\.00/.test(await ph.evaluate(() => document.body.innerText)), 'the online-only slip opens too');
+await ph.goto(BASE + '/r/' + idOf(linkOv), { waitUntil: 'domcontentloaded' }); await wait(1200);
+const pov = await ph.evaluate(() => document.body.innerText);
+ok(/OVERPAID/i.test(pov) && /500\.00/.test(pov) && /Nothing is outstanding/.test(pov), 'the online slip of an overpayment says Overpaid 500.00 and that it is kept as credit'); await shot(ph, 'payslip-online-over.png');
 await ph.goto(BASE + '/r/zzzzzzzzzzzz', { waitUntil: 'domcontentloaded' }); await wait(1200);
 ok(/not here|not found/i.test(await ph.evaluate(() => document.body.innerText)), 'a wrong link says so plainly');
 ok(!errs.length, 'no script errors', errs.slice(0, 3).join(' | '));
