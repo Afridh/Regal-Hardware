@@ -74,6 +74,18 @@ $r80 = Pick '  Number of the RECEIPT printer (small 80mm bills)' $false
 $a5 = Pick '  Number of the LARGE BILL printer (A5 bills)' $false
 $label = Pick '  Number of the LABEL printer (just press Enter if this PC has none)' $true
 
+# A PC that already ran a print helper from another folder (the main counter PC) keeps that helper's own settings file:
+# it holds the key that lets this PC print bills sent from the other tills and phones. Without it those bills stop
+# arriving here (7 Dec 2026: the setup was run on the counter PC and the queue went quiet).
+$oldLocal = $null
+try {
+  $oldLnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'Regal print helper.lnk'
+  if (Test-Path $oldLnk) {
+    $oldDir = (New-Object -ComObject WScript.Shell).CreateShortcut($oldLnk).WorkingDirectory
+    if ($oldDir -and ($oldDir.TrimEnd('') -ne $to.TrimEnd(''))) { $c = Join-Path $oldDir 'config.local.json'; if (Test-Path $c) { $oldLocal = $c } }
+  }
+} catch {}
+
 # 3. stop an older copy of this helper, then copy the files
 Get-WmiObject Win32_Process -Filter "Name='node.exe' OR Name='cmd.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine -like '*RegalPrint*' } | ForEach-Object { try { $_.Terminate() | Out-Null } catch {} }
 Start-Sleep -Seconds 1
@@ -89,6 +101,10 @@ try { Get-Runtime $to } catch {
   Read-Host '  Press Enter to close'; exit 1
 }
 
+if ($oldLocal -and -not (Test-Path (Join-Path $to 'config.local.json'))) {
+  Copy-Item $oldLocal (Join-Path $to 'config.local.json')
+  Write-Host '  Kept the settings of the print helper this PC already had (bills from the other tills keep printing here).'
+}
 # 4. this PC's settings. No queue key here: this PC prints only its own bills.
 $cfg = [ordered]@{
   port = 4100; server = $site

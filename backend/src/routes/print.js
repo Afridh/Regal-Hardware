@@ -28,6 +28,10 @@ const arrived = new EventEmitter(); arrived.setMaxListeners(100);
 const jobIn = () => arrived.emit('job');
 const KEEP_HOURS = 48;                      // jobs are kept this long so the owner can see what printed
 const TAKE_BACK_MS = 90 * 1000;             // a job a helper took but never finished goes back in the queue
+/* A job nobody collected in five minutes is not printed any more (7 Dec 2026). The printer PC was off, a bill was sent
+   five times, and when the PC came on in the morning all five came out — with last night's other bills. It is marked
+   as not printed, with the reason, and stays on the Printing page where "Send again" prints it if it is still wanted. */
+const STALE_MS = 5 * 60 * 1000;
 
 let ready = null;
 function ensureTable() {
@@ -127,6 +131,8 @@ r.get('/next', asyncHandler(async (req, res) => {
   // anything a helper took but never finished (it was closed mid-job) comes back
   await query(`UPDATE print_jobs SET status = 'waiting', taken_at = NULL
                WHERE status = 'taken' AND taken_at < now() - ($1 || ' milliseconds')::interval`, [TAKE_BACK_MS]);
+  await query(`UPDATE print_jobs SET status = 'failed', done_at = now(), error = 'Not printed — it waited over five minutes for the printer PC. Send it again if it is still wanted.'
+               WHERE status = 'waiting' AND created_at < now() - ($1 || ' milliseconds')::interval`, [STALE_MS]);
   const takeOne = async () => {
     const { rows: [job] } = dbKind === 'mysql'
     // MySQL will not update a table it is reading in the same statement: take the row's lock, then mark it

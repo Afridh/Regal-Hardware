@@ -29270,9 +29270,14 @@ function regalA5Pages(o){
   if(!rows.length) return 1;
   let top=tbl; while(top.parentElement!==first) top=top.parentElement;
   const kids=[...first.children], cut=kids.indexOf(top)+1, after=kids.slice(cut);
-  const H=e=>e.getBoundingClientRect().height, mh=first.style.minHeight; first.style.minHeight='0';
+  /* Measured at its own height, whatever the page's rules say (7 Dec 2026): the sheet's least height, a fixed height and
+     its A5 shape are all let go while it is measured, and put back after. */
+  const H=e=>e.getBoundingClientRect().height, css0=first.style.cssText, back=()=>{ first.style.cssText=css0 };
+  ['min-height:0','height:auto','aspect-ratio:auto'].forEach(x=>{ const [k,v]=x.split(':'); first.style.setProperty(k,v,'important') });
   const whole=H(first), rowH=rows.map(H), sum=rowH.reduce((a,b)=>a+b,0);
-  if(whole<=LIM+1){ first.style.minHeight=mh; return 1 }
+  /* A bill only a little too long stays on one sheet, a touch smaller (7 Dec 2026, the owner's photo: a bill of three
+     items came out on three sheets — two items, one item, then the totals alone). */
+  if(whole<=LIM*1.08||rows.length<=6){ back(); return 1 }     // six items or fewer are never worth a second sheet
   after.forEach(e=>e.style.display='none'); const baseMid=H(first)-sum; after.forEach(e=>e.style.display='');
   // the letterhead and the customer band are on the first page only (5 Nov 2026, the owner asked): later pages have that room for rows
   const heads=kids.slice(0,cut-1); heads.forEach(e=>e.style.display='none'); const headH=whole-H(first); heads.forEach(e=>e.style.display='');
@@ -29285,7 +29290,11 @@ function regalA5Pages(o){
     if(j===rows.length) j=Math.max(i+1,rows.length-1);       // never leave the totals on a page of their own if a row can go with them
     pages.push([i,j]); i=j }
   if(!closed) pages.push([rows.length,rows.length]);
-  first.style.minHeight=mh;
+  back();
+  /* A split that makes no sense is not printed: more sheets than the bill's length can need, a sheet with the totals and
+     no item, or a sheet holding a single item when there are more — the bill goes on one sheet, as it did before pages. */
+  { const n0=pages.length, few=pages.some(([a,b],k)=>b-a<1||(b-a<2&&rows.length>n0&&k<n0-1));
+    if(n0>Math.ceil(whole/(LIM*0.8))||(few&&rows.length<=12)||capMid<Math.min(...rowH)) return 1 }
   const holder=o.sheets?first.parentNode:first, n=pages.length;
   pages.forEach(([a,b],no)=>{ const c=first.cloneNode(true), last=no===n-1, cr=[...c.querySelector('table.x-tbl,table.sp-tbl').tBodies[0].rows];
     cr.forEach((r,k)=>{ if(k<a||k>=b) r.remove() });
@@ -29369,8 +29378,12 @@ async function a5PageDocs(html,no){
 }
 function printPaper(html,f,no,fallback){
   if(f!=='a5') return printPaperOne(html,f,no,fallback);
-  a5PageDocs(html,no).then(async docs=>{
+  a5PageDocs(html,no).then(async docs=>{ docs=docs.slice();
     if(docs.length<2) return printPaperOne(docs[0],f,no,fallback);
+    /* Each sending of a long bill is marked as its own (7 Dec 2026): page 2 of the COPY is the same paper, letter for
+       letter, as page 2 of the bill, and the printer program took it for the same page sent twice and dropped it. */
+    const job=Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+    docs=docs.map((d,i)=>d.replace('<body','<!--job '+job+' '+(i+1)+'--><body'));
     for(let i=0;i<docs.length;i++){   // in order, each once the one before has gone
       const went=await new Promise(res=>printPaperOne(docs[i],f,no?no+' page '+(i+1):'',why=>res({why}),()=>res(true)));
       if(went!==true){ if(typeof fallback==='function') fallback(went.why); return }
@@ -29434,7 +29447,7 @@ const billPaper=(inv,f)=>f==='r80'&&!(inv&&(inv.proof||inv.asked))&&creditBill(i
 /* The same bill sent to the same printer twice within a few seconds is sent once (19 Nov 2026: the large bill
    came out twice, the two straight after each other). A copy asked for (the credit COPY) is its own, and a
    reprint pressed again after a moment still prints. */
-const BILL_SENT_WITHIN_MS=8000;
+const BILL_SENT_WITHIN_MS=20000;   // 7 Dec 2026: was 8 s — a slow printer got a second press, and the bill came out twice
 const billSentLately=new Map();
 function printBill(inv,f='a5'){
   f=billPaper(inv,f);
