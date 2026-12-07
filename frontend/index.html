@@ -31642,6 +31642,69 @@ function supPlAfter(){
   box.ondrop=e=>{ e.preventDefault(); box.classList.remove('over'); plUpload(s,e.dataTransfer.files) };
 }
 
+/* ---- why a supplier's outstanding is not the total of their unpaid bills (7 Dec 2026, the owner: "the bought-in-all
+   figure is the correct outstanding, the side bar one is not — Nippon and Universal") ----
+   The side list and the Outstanding tile read the supplier's account in the books; the bills are the papers. They
+   should agree. When they do not, this window shows what the account holds that no bill explains — every entry that is
+   not a bill and not a payment set against one, and any bill whose amount in the account is not its own total — and
+   the owner can bring the account to the unpaid bills in one step (against 3100 Opening balances, as a previous
+   balance goes in). Nothing is changed by looking. */
+function supGapOf(sid){
+  const r2=n=>+(+n||0).toFixed(2), all=S.purchases.filter(p=>p.supplierId===sid), byNo=new Map(all.map(p=>[p.no,p]));
+  const posted=all.filter(p=>!(p.onNote&&!p.invoiced));                         // goods on a delivery note are not owed yet
+  const bills=posted.filter(p=>!isBF(p)), bf=posted.filter(p=>isBF(p));
+  const left=p=>r2((+p.total||0)-(+p.paid||0));
+  const billsLeft=r2(bills.reduce((a,p)=>a+left(p),0)), bfLeft=r2(bf.reduce((a,p)=>a+left(p),0));
+  const led=r2(partyBal('S',sid));
+  // the account, entry by entry: what each bill was put in at, and everything that is not a bill
+  const inAc=new Map(), other=[]; let paidAc=0;
+  for(const j of S.journal){ let dr=0,cr=0; for(const l of j.lines) if(l.ac==='2100'&&l.party&&l.party.type==='S'&&l.party.id===sid){ dr+=+l.dr||0; cr+=+l.cr||0 }
+    if(!dr&&!cr) continue;
+    if(byNo.has(j.ref)){ inAc.set(j.ref,r2((inAc.get(j.ref)||0)+cr-dr)); continue }
+    paidAc+=dr-cr; other.push({date:j.date,desc:j.desc,ref:j.ref||'',cr:r2(cr),dr:r2(dr),no:j.no}) }
+  const paidBills=r2(posted.reduce((a,p)=>a+(+p.paid||0),0));
+  // a bill whose total is not what the account was told (and one in the account that is on no page any more)
+  const off=posted.map(p=>({p,ac:r2(inAc.get(p.no)||0),gap:r2((inAc.get(p.no)||0)-(+p.total||0))})).filter(x=>Math.abs(x.gap)>0.005);
+  const noteOnly=all.filter(p=>p.onNote&&!p.invoiced&&Math.abs(inAc.get(p.no)||0)>0.005).map(p=>({p,ac:r2(inAc.get(p.no)),gap:r2(inAc.get(p.no))}));
+  other.sort((a,b)=>String(b.date).localeCompare(String(a.date))||String(b.no).localeCompare(String(a.no)));
+  return {led,billsLeft,bfLeft,gap:r2(led-billsLeft-bfLeft),nBills:bills.filter(p=>left(p)>0.005).length,off:[...off,...noteOnly],other,paidAc:r2(paidAc),paidBills};
+}
+function supGapFix(sid){
+  const s=SU(sid), g=supGapOf(sid); if(!s||Math.abs(g.gap)<=0.005) return 0;
+  const pt={type:'S',id:sid};
+  post(D(today),`Account brought to the unpaid bills — ${s.name}`,'CHECK',g.gap>0?[{ac:'2100',dr:g.gap,party:pt},{ac:'3100',cr:g.gap}]:[{ac:'3100',dr:-g.gap},{ac:'2100',cr:-g.gap,party:pt}]);
+  try{ logTrail('other',`${s.name}: account brought to the unpaid bills — ${fmt(g.led)} to ${fmt(g.led-g.gap)} (${g.gap>0?'−':'+'}${fmt(Math.abs(g.gap))})`,{amount:Math.abs(g.gap),who:s.name}) }catch(e){}
+  return g.gap;
+}
+function supGapModal(sid){
+  const s=SU(sid); if(!s) return;
+  const g=supGapOf(sid), E=noteEsc, boss=ownerOnly(), paidGap=+(g.paidAc-g.paidBills).toFixed(2);
+  const row=(l,v,cls)=>`<tr class="${cls||''}"><td>${l}</td><td class="n"><b>${fmt(v)}</b></td></tr>`;
+  const m=modal(`<div class="sg-win"><h2>${E(s.name)} — the account and the bills</h2>
+   <div class="muted">The side list shows what the books say is owed to them. It should be the same as their unpaid bills.</div>
+   <table class="ac-tbl" style="margin-top:10px">
+    ${row('The account says is owed (the side list)',g.led)}
+    ${row(`Unpaid bills — ${g.nBills}`,g.billsLeft)}
+    ${g.bfLeft>0.005?row('Previous balance brought forward, still to pay',g.bfLeft):''}
+    ${row(Math.abs(g.gap)<=0.005?'Difference — none, they agree':g.gap>0?'In the account, on no bill':'On the bills, not in the account',Math.abs(g.gap),Math.abs(g.gap)>0.005?'cl-cust':'')}
+   </table>
+   ${g.off.length?`<h3 style="margin:14px 0 4px">Bills whose amount in the account is not the bill's own</h3>
+    <table class="ac-tbl"><tr><th>Bill</th><th>Date</th><th class="n">The bill</th><th class="n">In the account</th><th class="n">Difference</th></tr>
+    ${g.off.slice(0,40).map(x=>`<tr><td>${E(x.p.supInv||x.p.no)} <span class="muted">${E(x.p.no)}</span>${x.p.onNote&&!x.p.invoiced?' <span class="tag warn">delivery note</span>':''}${(x.p.edits||[]).length?' <span class="tag">changed '+x.p.edits.length+'×</span>':''}</td><td>${E(x.p.date)}</td><td class="n">${money2(x.p.total)}</td><td class="n">${money2(x.ac)}</td><td class="n"><b>${money2(x.gap)}</b></td></tr>`).join('')}</table>`:''}
+   ${Math.abs(paidGap)>0.005?`<div class="card note" style="margin-top:10px">Apart from the bills themselves, the account has had <b>${fmt(g.paidAc)}</b> taken off in all (payments, returns and credits, less anything added); the bills are marked paid <b>${fmt(g.paidBills)}</b> — ${fmt(Math.abs(paidGap))} apart. The list below shows each entry.</div>`:''}
+   ${g.other.length?`<h3 style="margin:14px 0 4px">In their account, not a bill — ${g.other.length}</h3>
+    <div style="max-height:260px;overflow:auto"><table class="ac-tbl"><tr><th>Date</th><th>What</th><th>Ref</th><th class="n">Adds to owed</th><th class="n">Takes off</th></tr>
+    ${g.other.slice(0,150).map(x=>`<tr><td>${E(x.date)}</td><td>${E(String(x.desc||'').replace(/<[^>]*>/g,''))}</td><td>${E(x.ref)}</td><td class="n">${x.cr?money2(x.cr):''}</td><td class="n">${x.dr?money2(x.dr):''}</td></tr>`).join('')}</table></div>`
+    :'<div class="muted" style="margin-top:10px">Nothing in their account but bills.</div>'}
+   <div style="display:flex;justify-content:space-between;gap:8px;margin-top:14px;flex-wrap:wrap;align-items:center">
+    <span class="muted" id="sgMsg">${Math.abs(g.gap)<=0.005?'Nothing to correct.':boss?`Correcting it makes the account ${fmt(g.led-g.gap)} — the unpaid bills${g.bfLeft>0.005?' and the previous balance':''}. No bill is changed.`:'Only the owner can correct the account.'}</span>
+    <span><button class="btn ghost" data-act="closeModal">Close</button>
+    ${Math.abs(g.gap)>0.005&&boss?`<button class="btn tape" id="sgFix">Make the account ${fmt(g.led-g.gap)}</button>`:''}</span></div></div>`);
+  m.classList.add('wide');
+  const fx=m.querySelector('#sgFix');
+  if(fx) fx.onclick=()=>{ if(!confirm(`${s.name}: change what the books say is owed from ${money2(g.led)} to ${money2(g.led-g.gap)}?\n\n${money2(Math.abs(g.gap))} ${g.gap>0?'comes off':'is added to'} their account, dated today, against Opening balances. The bills are not touched.`)) return;
+    const d=supGapFix(sid); m.remove(); persist(true); render(); toast(`${s.name}: the account now says ${fmt(partyBal('S',sid))} — ${fmt(Math.abs(d))} ${d>0?'taken off':'added'}`,'ok') };
+}
 function supplierPanel(s){
   const pur=S.purchases.filter(p=>p.supplierId===s.id&&!isBF(p)&&!purOff(p)).sort((a,b)=>b.date.localeCompare(a.date)||b.no.localeCompare(a.no));
   const open=pur.filter(p=>p.total-p.paid>0.005);
@@ -31678,7 +31741,7 @@ function supplierPanel(s){
    ${(()=>{ const chqSum=pend.reduce((a,c)=>a+c.amount,0), dv=damageValue(s.id), dn=damageOpen(s.id);
      const openSum=open.reduce((a,p)=>a+(p.total-p.paid),0);
      return ptTiles([
-     {cls:owed>0.005?'r no-invert':'clear',l:'Outstanding',v:fmt(owed),x:ptAge(ag,owed),act:open.length?'supTileBills':'',tip:'Show the bills not paid yet',s:open.length?`${open.length} unpaid bill${open.length===1?'':'s'} · oldest ${ag.oldest} days${Math.abs(owed-openSum)>0.005?' · bills '+fmt(openSum)+', the rest is the previous balance or money on account':''} · <u>see them</u>`:'nothing outstanding'},
+     {cls:owed>0.005?'r no-invert':'clear',l:'Outstanding',v:fmt(owed),x:ptAge(ag,owed),act:open.length?'supTileBills':'',tip:'Show the bills not paid yet',s:open.length?`${open.length} unpaid bill${open.length===1?'':'s'} · oldest ${ag.oldest} days${Math.abs(owed-openSum)>0.005?' · bills '+fmt(openSum)+`, the rest is not on a bill — <u data-act="supGap" data-id="${s.id}" title="What the account holds that the bills do not">why?</u>`:''} · <u>see them</u>`:Math.abs(owed)>0.005?`no unpaid bill — <u data-act="supGap" data-id="${s.id}">why?</u>`:'nothing outstanding'},
      {l:'Cheques to pass',v:fmt(chqSum),act:pend.length?'supTileChq':'',tip:'Show the cheques still to pass',s:pend.length?`${pend.length} given, not passed at the bank yet · <u>see them</u>`:'none waiting'},
      {cls:Math.max(0,owed)+chqSum>0.005?'r no-invert':'clear',l:'Total outstanding',v:fmt(Math.max(0,owed)+chqSum),s:chqSum>0.005?'outstanding + cheques to pass':'the same as the outstanding'},
      {l:'Last payment',v:lastPay?fmt(lastPay.total):'—',s:lastPay?`${lastPay.date} · ${lastPay.lines.map(l=>l.method.toLowerCase()).join('+')} · ${agoTxt(lastPay.date)}`:'nothing paid yet'},
@@ -37930,6 +37993,7 @@ document.addEventListener('click',e=>{
     /* 2 Dec 2026 (the owner: "if I press outstanding, the not paid bills; if I click cheque to pass, the cheque details"):
        the tile opens the list it counts, on the same page */
     supTileBills:()=>{ supTab='bills'; supBillsF='unpaid'; render(); supTabShow() },
+    supGap:()=>supGapModal(+a.dataset.id),
     supTileChq:()=>{ supTab='cheques'; supChqF='pass'; render(); supTabShow() },
     supChqF:()=>{ supChqF=a.dataset.v; render() },
     supStripOwing:()=>{ supFilter=supFilter==='owing'?'all':'owing'; render() },
