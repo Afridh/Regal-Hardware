@@ -7119,6 +7119,13 @@ const CHQ_NEXT={
   ISSUED:['PRINTED','CLEARED','CANCELLED','BOUNCED'], PRINTED:['CLEARED','CANCELLED','BOUNCED'],
   RECEIVED:['DEPOSITED','ENDORSED','BOUNCED'], DEPOSITED:['CLEARED','BOUNCED'],
   CLEARED:[], BOUNCED:[], CANCELLED:[], ENDORSED:[]};
+/* the same cheque number can be in the books twice — one cancelled and written again with the same number (7 Dec
+   2026: NIPOLAC 274821 would not pass, "A cancelled cheque cannot be marked cleared"). Pick the one that can still
+   take the change, then any not finished, before the first of that number. */
+function chqPick(no,dir,st){
+  const all=S.cheques.filter(c=>c.no===no&&c.dir===dir); if(all.length<2) return all[0];
+  return (st&&all.find(c=>(CHQ_NEXT[c.status]||[]).includes(st)))||all.find(c=>(CHQ_NEXT[c.status]||[]).length)||all[0];
+}
 function chequeStatus(ch,st,date=D(today)){
   const from=ch.status;
   if(from===st) return false;
@@ -26125,7 +26132,7 @@ function applyApproval(a){
         r.pay={date:d.date||D(today),what:payWhat(d.lines||[]),voucher:pv.voucher,by:a.by,no:pv.no}; prStep(r,'issued',payWhat(d.lines||[])) } }
       setTimeout(()=>{ try{ supplierVoucher(pv,true,true) }catch(e){} },80);
       break }
-    case 'chqCancel':{ const c=S.cheques.find(x=>x.no===d.no&&x.dir==='ISSUED'); if(!c) throw new Error('That cheque is not there any more'); chqCancelNow(c,d.why,a.by+' (approved by '+S.user.name+')'); break }
+    case 'chqCancel':{ const c=chqPick(d.no,'ISSUED','CANCELLED'); if(!c) throw new Error('That cheque is not there any more'); chqCancelNow(c,d.why,a.by+' (approved by '+S.user.name+')'); break }
     case 'supPayPrep':{ const r=payReqs().find(x=>x.id===d.prId); if(!r) throw new Error('That payment is no longer there');
       r.events=r.events||[]; r.events.push({actor:'shop',name:S.user.name,action:'approved',note:'',at:Date.now()}); prMadeUp(r,d.to||'preparing'); break }
     case 'billAdjust': applySaleAdjust(d.no,+d.amount,d.why,d.note,a.by); break;
@@ -33647,7 +33654,7 @@ function receiveChequeModal(prefill={}){
   };
 }
 function depositModal(no){
-  const ch=S.cheques.find(c=>c.dir==='RECEIVED'&&c.no===no);
+  const ch=chqPick(no,'RECEIVED','DEPOSITED');
   const m=modal(`<h2>Deposit cheque ${ch.no}</h2>
    <div class="muted">${ch.party} · ${ch.bank} · dated ${ch.date} · ${fmt(ch.amount)}</div>
    ${CHQ_DAYS(ch.date)>0?`<div class="tag warn" style="display:block;padding:8px 10px;margin-top:8px">This cheque is dated ${CHQ_DAYS(ch.date)} day(s) ahead. The bank may return it.</div>`:''}
@@ -33665,7 +33672,7 @@ function depositModal(no){
 function chqWarn(c){ if(!c||c.id===1||!(+c.bounces>0)) return '';
   return `<div class="cp-warn" style="margin:6px 0">⚠ ${+c.bounces} cheque${+c.bounces===1?' from them has':'s from them have'} bounced${c.lastBounce?', the last on '+c.lastBounce:''}. Cash or a transfer is safer.</div>` }
 function bounceModal(no,dir){
-  const ch=S.cheques.find(c=>c.dir===dir&&c.no===no);
+  const ch=chqPick(no,dir,'BOUNCED');
   const m=modal(`<h2>Cheque ${ch.no} bounced</h2>
    <div class="muted">${dir==='RECEIVED'?`${ch.party} · ${fmt(ch.amount)} goes back onto their account.`:ch.drAc&&!ch.supplierId?`${ch.payee} · ${fmt(ch.amount)} — the entry it made is reversed.`:`${ch.payee} · ${fmt(ch.amount)} goes back onto what you owe them.`}</div>
    <div class="grid2" style="margin-top:10px">
@@ -33695,7 +33702,7 @@ function bounceModal(no,dir){
 }
 /* handing a customer's cheque straight on to a supplier */
 function endorseModal(no){
-  const ch=S.cheques.find(c=>c.dir==='RECEIVED'&&c.no===no);
+  const ch=chqPick(no,'RECEIVED','ENDORSED');
   const m=modal(`<h2>Pass cheque ${ch.no} to a supplier</h2>
    <div class="muted">${ch.party} · ${ch.bank} · dated ${ch.date} · ${fmt(ch.amount)}. The cheque leaves the shop and comes off what you owe them.</div>
    <div class="grid2" style="margin-top:10px">
@@ -37983,7 +37990,7 @@ document.addEventListener('click',e=>{
       if(!confirm(`Remove ${s.name} from the supplier list? Their bills stay on the books.`)) return; s.active=false; supSel=0; render(); toast(`${s.name} removed`) },
     supPay:()=>supPayModal(+a.dataset.id,ptTicked('S',+a.dataset.id)), newPur:()=>newPurModal(+a.dataset.id),
     newDmg:dmgModal, newExp:()=>expModal(), expEdit:()=>expModal(a.dataset.no), expDel:()=>expDelete(a.dataset.no), cashNew:()=>cashEntryModal(), cashEdit:()=>cashEntryModal(a.dataset.no), cashDel:()=>cashEntryDelete(a.dataset.no), voucher:()=>voucher(a.dataset.no), printChq:()=>printChq(a.dataset.no),
-    chq:()=>{const c=S.cheques.find(x=>x.no===a.dataset.no&&x.dir===a.dataset.dir); if(c.dir==='RECEIVED'&&a.dataset.st==='DEPOSITED'){const m=modal(`<h2>Deposit cheque ${c.no}</h2><div class="f"><label>Into account</label><select id="dep">${S.banks.map(b=>`<option value="${b.id}">${b.name}</option>`).join('')}</select></div><button class="btn tape" id="dok">Deposit</button>`);m.querySelector('#dok').onclick=()=>{c.depositTo=+m.querySelector('#dep').value;chequeStatus(c,'DEPOSITED');m.remove();render();toast('Deposited')};return} closeModals();try{chequeStatus(c,a.dataset.st)}catch(e){return toast(e.message)}render();toast(`Cheque ${c.no} → ${a.dataset.st}${['BOUNCED','CANCELLED'].includes(a.dataset.st)?' — supplier balance reinstated':''}`)},
+    chq:()=>{const c=chqPick(a.dataset.no,a.dataset.dir,a.dataset.st); if(c.dir==='RECEIVED'&&a.dataset.st==='DEPOSITED'){const m=modal(`<h2>Deposit cheque ${c.no}</h2><div class="f"><label>Into account</label><select id="dep">${S.banks.map(b=>`<option value="${b.id}">${b.name}</option>`).join('')}</select></div><button class="btn tape" id="dok">Deposit</button>`);m.querySelector('#dok').onclick=()=>{c.depositTo=+m.querySelector('#dep').value;chequeStatus(c,'DEPOSITED');m.remove();render();toast('Deposited')};return} closeModals();try{chequeStatus(c,a.dataset.st)}catch(e){return toast(e.message)}render();toast(`Cheque ${c.no} → ${a.dataset.st}${['BOUNCED','CANCELLED'].includes(a.dataset.st)?' — supplier balance reinstated':''}`)},
     noticeTake:()=>{const n=S.notices.find(x=>x.id===a.dataset.id); n.status='confirmed';
       custPayModal(n.cid); const box=document.querySelector('.modal #ra'); if(box)box.value=n.amount; render(); drawPhone()},
     noticeDrop:()=>{const n=S.notices.find(x=>x.id===a.dataset.id); n.status='closed'; render(); drawPhone(); toast('Marked handled')},
@@ -38650,7 +38657,7 @@ document.addEventListener('click',e=>{
     labNoBar:()=>{S.products.filter(x=>!x.barcode).forEach(x=>labelAdd(x.id,1,LAB.type));render();toast('Barcodes made and added')},
     chqNew:()=>receiveChequeModal(), chqDeposit:()=>depositModal(a.dataset.no),
     chqBounce:()=>bounceModal(a.dataset.no,a.dataset.dir), oldChq:()=>oldChqModal(a.dataset.id?+a.dataset.id:undefined), chqEndorse:()=>endorseModal(a.dataset.no),
-    chqSet:()=>{const c=S.cheques.find(x=>x.no===a.dataset.no&&x.dir===a.dataset.dir);
+    chqSet:()=>{const c=chqPick(a.dataset.no,a.dataset.dir,a.dataset.st);
       if(a.dataset.st==='CANCELLED'&&c&&c.dir==='ISSUED') return chqCancelAsk(c);
       closeModals(); try{chequeStatus(c,a.dataset.st)}catch(e){return toast(e.message)} render(); toast(`Cheque ${c.no} · ${a.dataset.st.toLowerCase()}`)},
     chqClear:()=>{chqQ='';chqStatus='all';render()},
