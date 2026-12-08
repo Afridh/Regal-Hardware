@@ -46,7 +46,28 @@ if (!process.env.JWT_SECRET) console.error('JWT_SECRET is not set (copy .env.exa
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', true);
-app.use(cors({ origin: (process.env.CORS_ORIGIN || '*').split(',').map(s => s.trim()), credentials: true }));
+
+// Force HTTPS and keep browsers on it (8 Dec 2026 security review). cPanel/LiteSpeed sits in front and
+// sets x-forwarded-proto; trust proxy is on, so req.secure reflects it. A plain-HTTP hit on the real
+// domain is bounced to HTTPS; once on HTTPS the browser is told to stay (HSTS). Localhost dev is left alone.
+app.use((req, res, next) => {
+  const host = String(req.headers.host || '');
+  const proto = String(req.headers['x-forwarded-proto'] || (req.secure ? 'https' : 'http')).split(',')[0].trim();
+  const isLocal = /^(localhost|127\.|\[?::1|0\.0\.0\.0)/i.test(host) || !host;
+  if (!isLocal && proto !== 'https') return res.redirect(301, 'https://' + host + req.originalUrl);
+  if (proto === 'https') res.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  next();
+});
+
+// CORS is locked to the shop's own site. Everything the browser needs is served from the same origin,
+// so this never has to open up for a real user. CORS_ORIGIN overrides it; with none set, the live site is
+// the only allowed origin and local development reflects whatever origin asks (so a dev machine still works).
+const corsOrigin = process.env.CORS_ORIGIN
+  ? process.env.CORS_ORIGIN.split(',').map(s => s.trim()).filter(Boolean)
+  : (process.env.NODE_ENV === 'production'
+    ? ['https://regalhw.lk', 'https://www.regalhw.lk']
+    : true);
+app.use(cors({ origin: corsOrigin, credentials: true }));
 app.use(express.json({ limit: '12mb' }));       // the books, and attachments of up to 8 MB as data URLs
 // maintenance mode: the back-shortly page in front of the website, or of everything (lib/maintenance.js)
 app.use(maintenanceGate);

@@ -40,7 +40,7 @@ export async function sendNow(settings, mobile, message) {
   const held = whyHeld(await shopMsgCfg(), mobile);
   if (held) throw new Error(held);
   const body = { user_id: settings.sender_id, api_key: settings.api_key, sender_id: settings.sender_id, contact: mobile, message };
-  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(30000) });
   const text = await res.text();
   if (!res.ok) throw new Error(`Gateway ${res.status}: ${text.slice(0, 200)}`);
   return text;
