@@ -41,6 +41,15 @@ export function ensureShopTables() {
     );
     CREATE INDEX IF NOT EXISTS shop_orders_phone ON shop_orders (phone);
     CREATE INDEX IF NOT EXISTS shop_orders_pending ON shop_orders (imported_at) WHERE imported_at IS NULL;
+    CREATE TABLE IF NOT EXISTS shop_quote_reqs (
+      id          bigserial PRIMARY KEY,
+      no          varchar(20) UNIQUE NOT NULL,
+      phone       varchar(20) NOT NULL,
+      name        varchar(120) NOT NULL,
+      data        jsonb NOT NULL,
+      created_at  timestamptz NOT NULL DEFAULT now(),
+      imported_at timestamptz
+    );
     CREATE TABLE IF NOT EXISTS shop_media (
       key         varchar(80) PRIMARY KEY,
       mime        varchar(40) NOT NULL,
@@ -192,8 +201,9 @@ export async function pendingOrders() {
 /** Merge the pending online orders into a books document about to be handed to a till. Returns how many went in. */
 export async function injectInbox(data) {
   if (!data || !data.S) return 0;
+  const asked = await injectQuoteReqs(data);
   const pending = await pendingOrders();
-  if (!pending.length) return 0;
+  if (!pending.length) return asked;
   const S = data.S;
   S.web = S.web || {}; S.web.orders = S.web.orders || []; S.customers = S.customers || []; S.notif = S.notif || [];
   let added = 0;
@@ -211,11 +221,39 @@ export async function injectInbox(data) {
     added++;
   }
   S.notif = S.notif.slice(0, 40);
+  return added + asked;
+}
+
+/* 7 Dec 2026, the owner asked for "Get a quote" on the site. A request waits in shop_quote_reqs, goes into the
+   books (S.web.quotes) the same way an order does, and shows on the till's Online orders page with a notice. */
+async function pendingQuoteReqs() {
+  await ensureShopTables();
+  const { rows } = await query(`SELECT id, no, phone, name, data FROM shop_quote_reqs WHERE imported_at IS NULL AND no <> 'pending' ORDER BY id`);
+  return rows;
+}
+async function injectQuoteReqs(data) {
+  let rows = [];
+  try { rows = await pendingQuoteReqs(); } catch (e) { console.error('quote requests could not be read:', e.message); return 0; }
+  if (!rows.length) return 0;
+  const S = data.S;
+  S.web = S.web || {}; S.web.quotes = Array.isArray(S.web.quotes) ? S.web.quotes : []; S.notif = S.notif || [];
+  let added = 0;
+  for (const row of rows) {
+    if (S.web.quotes.some(q => q.no === row.no)) continue;
+    S.web.quotes.push({ ...row.data, no: row.no, name: row.name, phone: row.phone, status: 'new' });
+    S.notif.unshift({ id: 'nq' + row.id.toString(36), kind: 'order', text: `${row.name} (${row.phone}) asks for a quotation on the website: ${String(row.data?.items || '').replace(/\s+/g, ' ').slice(0, 90)}`, view: 'weborders', at: row.data?.time || localTime(), read: false });
+    added++;
+  }
+  S.web.quotes = S.web.quotes.slice(-300);
   return added;
 }
 
 /** A till has saved books that contain these orders — they are in the shop's hands now. */
 export async function markImported(data) {
+  try {
+    const qn = (data?.S?.web?.quotes || []).map(q => q.no).filter(n => typeof n === 'string' && n.startsWith('QR-'));
+    if (qn.length) { await ensureShopTables(); await query(`UPDATE shop_quote_reqs SET imported_at = now() WHERE imported_at IS NULL AND no = ANY($1::varchar[])`, [qn]); }
+  } catch (e) { console.error('quote requests could not be marked:', e.message); }
   const nos = (data?.S?.web?.orders || []).map(o => o.no).filter(n => typeof n === 'string' && n.startsWith('ONL-'));
   if (!nos.length) return 0;
   await ensureShopTables();
@@ -226,7 +264,9 @@ export async function markImported(data) {
 export async function pendingCount() {
   await ensureShopTables();
   const { rows: [{ n }] } = await query(`SELECT count(*)::int AS n FROM shop_orders WHERE imported_at IS NULL`);
-  return n;
+  let q = 0;
+  try { q = (await query(`SELECT count(*)::int AS n FROM shop_quote_reqs WHERE imported_at IS NULL AND no <> 'pending'`)).rows[0].n; } catch (e) { /* the table is made on first use */ }
+  return n + q;
 }
 
 // ---------------------------------------------------------------- public API
@@ -519,6 +559,33 @@ r.post('/quote', optionalAuth, asyncHandler(async (req, res) => {
   res.json({ ok: true, goods, del, off: promo.off || 0, why: promo.why || '',
     code: promo.code || '', total: round2(Math.max(0, goods - (promo.off || 0)) + del),
     minOrder: cat.settings.minOrder, under: goods < cat.settings.minOrder });
+}));
+
+/** "Get a quote" on the site: a list of what is wanted and a mobile to call. No sign-in; a few an hour from one place. */
+const quoteAsks = new Map();
+r.post('/quote-request', optionalAuth, asyncHandler(async (req, res) => {
+  const b = req.body || {};
+  const name = String(b.name || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+  const phone = digits(b.phone).replace(/^94/, '0');
+  const items = String(b.items || '').replace(/\r/g, '').trim().slice(0, 2000);
+  if (name.length < 2) throw new HttpError(400, 'Please give your name');
+  if (!/^0\d{9}$/.test(phone)) throw new HttpError(400, 'Please give a mobile number we can call');
+  if (items.length < 3) throw new HttpError(400, 'Please list what you need');
+  if (await isBlocked(phone)) throw new HttpError(403, PAUSED);
+  const now = Date.now(), who = String(req.ip || 'unknown');
+  for (const k of [who, phone]) {
+    const l = (quoteAsks.get(k) || []).filter(t => now - t < 3600e3);
+    if (l.length >= 5) throw new HttpError(429, 'That is a lot of requests in one hour. Please call the shop and we will take it by phone.');
+    l.push(now); quoteAsks.set(k, l);
+  }
+  if (quoteAsks.size > 5000) quoteAsks.clear();
+  await ensureShopTables();
+  const { rows: [{ id }] } = await query(`INSERT INTO shop_quote_reqs (no, phone, name, data) VALUES ('pending', $1, $2, '{}') RETURNING id`, [phone, name]);
+  const no = 'QR-' + String(id).padStart(5, '0');
+  const clip = (v, n) => String(v || '').trim().slice(0, n);
+  const data = { date: localDate(), time: localTime(), items, town: clip(b.town, 80), when: clip(b.when, 40), note: clip(b.note, 200), signedIn: !!req.shopUser };
+  await query(`UPDATE shop_quote_reqs SET no = $2, data = $3 WHERE id = $1`, [id, no, JSON.stringify(data)]);
+  res.json({ ok: true, no });
 }));
 
 r.post('/order', shopAuth, asyncHandler(async (req, res) => {

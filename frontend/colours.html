@@ -54,6 +54,16 @@ button{cursor:pointer}
 .tabs{display:flex;gap:8px;flex-wrap:wrap}
 .tab{min-height:46px;padding:0 18px;border-radius:23px;border:1px solid var(--line);background:var(--panel);font-weight:600}
 .tab[aria-selected="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.brandpick{display:flex;flex-direction:column;gap:12px;margin-bottom:18px}
+.brandpick>h2{font-size:clamp(22px,2.6vw,30px)}
+.bp{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.bpc{display:grid;justify-items:center;gap:4px;padding:14px 10px;border-radius:18px;border:2px solid var(--line);background:var(--panel);color:var(--ink);font:inherit;cursor:pointer;text-align:center;min-height:128px}
+.bpc .bpl{display:grid;place-items:center;width:100%;height:56px;background:#fff;border-radius:10px;padding:6px}
+.bpc img{max-height:44px;max-width:120px;object-fit:contain}
+.bpc b{font-weight:600}.bpc small{color:var(--mut);font-size:13px}
+.bpc[aria-pressed="true"]{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
+body.otherbrand .tabs,body.otherbrand .lay{display:none}
+@media (max-width:520px){.bpc{min-height:112px;padding:10px 6px}.bpc small{font-size:12px}}
 .lay{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:18px;align-items:start}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:18px;display:flex;flex-direction:column;gap:14px;min-width:0}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
@@ -146,6 +156,27 @@ textarea{width:100%;border-radius:10px;border:1px solid var(--line);background:v
 </header>
 
 <div class="inner wrap">
+  <!-- 7 Dec 2026, the owner asked: choose the paint brand first, as the big hardware sites do. The on-screen tools
+       hold Asian Paints shades; for the other brands the customer asks the shop for the shade by name or code. -->
+  <section class="brandpick" aria-labelledby="bph">
+    <h2 id="bph">Choose your paint brand</h2>
+    <div class="bp" id="bp">
+      <button class="bpc" type="button" data-brand="asian" aria-pressed="true"><span class="bpl"><img src="/brand_logos/asian_paints.svg" alt=""></span><b>Asian Paints</b><small id="bpn">Try every shade on screen</small></button>
+      <button class="bpc" type="button" data-brand="dulux" aria-pressed="false"><span class="bpl"><img src="/brand_logos/dulux_paints.png" alt=""></span><b>Dulux</b><small>Ask us for a shade</small></button>
+      <button class="bpc" type="button" data-brand="nippon" aria-pressed="false"><span class="bpl"><img src="/brand_logos/nippon_paint.svg" alt=""></span><b>Nippon Paint</b><small>Ask us for a shade</small></button>
+    </div>
+    <div class="panel" id="bpother" hidden>
+      <h2 id="bpt"></h2>
+      <p class="mut" id="bpw"></p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <a class="btn wa" id="bpwa" href="https://wa.me/94772222259" target="_blank" rel="noopener">Ask on WhatsApp</a>
+        <a class="btn dark" id="bpshop" href="/#/shop" style="text-decoration:none">See the paints in the shop</a>
+        <a class="btn" href="tel:+94772222259" style="text-decoration:none;color:inherit">Call 077 222 22 59</a>
+        <button class="btn" type="button" id="bpback">Try Asian Paints shades on screen</button>
+      </div>
+    </div>
+  </section>
+
   <div class="tabs" role="tablist" aria-label="What would you like to do?">
     <button class="tab" role="tab" id="t-ai" data-tab="ai" aria-selected="true">Ask the colour designer</button>
     <button class="tab" role="tab" id="t-photo" data-tab="photo" aria-selected="false">Colours from a photo</button>
@@ -477,6 +508,21 @@ $("aigo").addEventListener("click",function(){
 // ---------- tabs (kept in the link, so a tab can be sent to someone)
 var TABS=["ai","photo","wall","shades"];
 function show(t){if(TABS.indexOf(t)<0)t="ai";TABS.forEach(function(k){$("p-"+k).hidden=k!==t;$("t-"+k).setAttribute("aria-selected",k===t)});if(location.hash.slice(1)!==t){try{history.replaceState(null,"","#"+t)}catch(e){location.hash=t}}}
+/* the paint brand: Asian Paints opens the tools below; another brand is asked for at the shop */
+var BRANDS={dulux:"Dulux",nippon:"Nippon Paint"};
+function pickBrand(k){
+  var other=!!BRANDS[k];
+  [].forEach.call(document.querySelectorAll("#bp .bpc"),function(b){b.setAttribute("aria-pressed",b.dataset.brand===(other?k:"asian"))});
+  document.body.classList.toggle("otherbrand",other);$("bpother").hidden=!other;
+  if(other){var n=BRANDS[k];
+    $("bpt").textContent="Looking for a "+n+" colour?";
+    $("bpw").textContent="The on-screen shade tools are for Asian Paints for now. Tell us the "+n+" shade name or code, or send a photo of the colour you want, and we will tell you the price and when it can be ready.";
+    $("bpwa").href="https://wa.me/94772222259?text="+encodeURIComponent("Hello Regal Hardware, I am looking for a "+n+" colour. Shade name or code: ");
+    $("bpshop").href="/#/shop?q="+encodeURIComponent(n.split(" ")[0]);$("bpshop").textContent="See "+n+" in the shop";
+    $("bpother").scrollIntoView({block:"nearest",behavior:"smooth"})}
+}
+$("bp").addEventListener("click",function(e){var b=e.target.closest("[data-brand]");if(b)pickBrand(b.dataset.brand)});
+$("bpback").onclick=function(){pickBrand("asian")};
 document.querySelector(".tabs").addEventListener("click",function(e){var b=e.target.closest("[data-tab]");if(b)show(b.dataset.tab)});
 window.addEventListener("hashchange",function(){show(location.hash.slice(1))});
 

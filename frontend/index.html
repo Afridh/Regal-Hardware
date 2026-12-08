@@ -7102,7 +7102,7 @@ function receiveCustomer({customerId,amount,method,bank,ref,against=[],date=D(to
   // what covers bills comes off what they owe; anything over is held as their credit
   const jl=[]; if(onBills>0) jl.push({ac:'1100',cr:onBills,party:{type:'C',id:customerId}});
   if(advance>0){ jl.push({ac:'2050',cr:advance,party:{type:'C',id:customerId}}); const cc=C(customerId); cc.advance=+((cc.advance||0)+advance).toFixed(2) }
-  if(method==='CASH')jl.push({ac:'1010',dr:amount}); else if(method==='BANK'||method==='CARD')jl.push({ac:B(bank).ac,dr:amount}); else {jl.push({ac:'1030',dr:amount}); S.cheques.push({dir:'RECEIVED',no:ref||'—',bank:(chq&&chq.bank)||'Customer bank',date,recvDate:date,chqDate:(chq&&chq.date)||date,payee:'Regal Hardware',amount,status:'RECEIVED',party:C(customerId).name,customerId,ref:rv.no})}
+  if(method==='CASH')jl.push({ac:'1010',dr:amount}); else if(method==='BANK'||method==='CARD')jl.push({ac:B(bank).ac,dr:amount}); else {jl.push({ac:'1030',dr:amount}); S.cheques.push({dir:'RECEIVED',no:ref||'—',bank:(chq&&chq.bank)||'Customer bank',date:(chq&&chq.date)||date,recvDate:date,chqDate:(chq&&chq.date)||date,payee:'Regal Hardware',amount,status:'RECEIVED',party:C(customerId).name,customerId,ref:rv.no})}
   post(date,'Receipt '+rv.no,rv.no,jl);
   let rem=amount;
  const chosen=S.sales.filter(s=>against.includes(s.no)&&s.balance>0);
@@ -7112,6 +7112,152 @@ function receiveCustomer({customerId,amount,method,bank,ref,against=[],date=D(to
   notify('money',`${fmt(amount)} taken from ${c.name}${advance>0?' · '+fmt(advance)+' held as credit':''}`,'receipts');
   if(CFG.msg.autoReceipt&&!quiet) sms(reach(c),tpl('paymentReceived',{amount:fmt(amount),receipt:rv.no,customer:c.name,outstanding:fmt(partyBal('C',c.id)),link:''}));
   return rv;
+}
+/* A customer's payment keyed by mistake (7 Dec 2026, the owner: "sometimes mistakenly paying the customer amount,
+   so I want to be able to edit or delete them"). Changed or deleted from the customer's Payments tab or the
+   Receipts page, always with a reason. Either way everything the payment did is first taken back: its entry in
+   the books, the bills it paid (they open again) and any credit it left. A change then puts it in again under
+   the same receipt number with the right figures; a delete moves it to S.payVoid, where it stays on record with
+   who and why. An admin does it there and then; anyone else's waits on Approvals (rcptChange).
+   Not done here: a payment whose cheque has already been banked, bounced or passed on (that is put right from
+   Cheques in), and one whose leftover credit a later bill has since used. */
+const rcptOf=(no)=>S.payments.find(p=>p.dir==='IN'&&p.no===no);
+const rcptJe=(pv)=>(S.journal||[]).find(j=>j.ref===pv.no&&j.desc==='Receipt '+pv.no);
+const rcptChq=(pv)=>pv.method==='CHEQUE'?(S.cheques||[]).find(c=>c.dir==='RECEIVED'&&c.ref===pv.no):null;
+const rcptAsked=(no)=>(S.approvals||[]).some(a=>a.kind==='rcptChange'&&a.status==='pending'&&(a.data||{}).no===no);
+const rcptFresh=()=>{ try{ window.eval("_pbLen=-1;_caKey=''") }catch(e){} };   // the balances kept from the journal are worked out again
+function rcptWhy(pv){
+  if(!rcptJe(pv)) return 'Its entry in the books is not there';
+  if(pv.method==='CHEQUE'){ const ch=rcptChq(pv);
+    if(!ch) return 'Its cheque is not in the cheque list';
+    if(ch.status!=='RECEIVED') return `Its cheque is already ${String(ch.status).toLowerCase()}: put it right from Cheques in` }
+  const adv=rcptJe(pv).lines.filter(l=>l.ac==='2050').reduce((a,l)=>a+(+l.cr||0),0);
+  if(adv>0.005&&custCredit(pv.customerId)<adv-0.005) return `The ${fmt(adv)} it left as credit has since been used on a bill`;
+  return '';
+}
+/* everything the payment did, taken back; the record itself is left for the caller */
+function rcptUndo(pv){
+  const j=rcptJe(pv), c=C(pv.customerId);
+  const onBills=j.lines.filter(l=>l.ac==='1100').reduce((a,l)=>a+(+l.cr||0),0), adv=j.lines.filter(l=>l.ac==='2050').reduce((a,l)=>a+(+l.cr||0),0);
+  S.journal.splice(S.journal.indexOf(j),1); rcptFresh();
+  if(adv>0.005&&c) c.advance=+Math.max(0,(c.advance||0)-adv).toFixed(2);
+  // the bills open again: the ones it was put against first, then the newest. Only what came in on account
+  // can open again, so a bill paid at the counter stays paid.
+  const got=s=>+(((s.credit0!=null?+s.credit0:+s.total)||0)-(+s.balance||0)).toFixed(2);
+  const ag=pv.against||[], list=S.sales.filter(s=>s.customerId===pv.customerId&&!s.cancelled&&got(s)>0.005)
+    .sort((a,b)=>(ag.includes(b.no)-ag.includes(a.no))||String(b.date).localeCompare(String(a.date))||String(b.no).localeCompare(String(a.no)));
+  let rem=+onBills.toFixed(2);
+  for(const s of list){ if(rem<=0.005) break; const a=Math.min(rem,got(s));
+    s.balance=+(s.balance+a).toFixed(2); s.paid=+Math.max(0,(s.paid||0)-a).toFixed(2); rem=+(rem-a).toFixed(2) }
+}
+/* the payment put into the books as it now reads, under the number it already has */
+function rcptPost(pv){
+  rcptFresh();
+  const cid=pv.customerId, amount=+pv.amount, owed=Math.max(0,partyBal('C',cid));
+  const onBills=+Math.min(amount,owed).toFixed(2), advance=+(amount-onBills).toFixed(2);
+  const jl=[]; if(onBills>0) jl.push({ac:'1100',cr:onBills,party:{type:'C',id:cid}});
+  if(advance>0){ jl.push({ac:'2050',cr:advance,party:{type:'C',id:cid}}); const cc=C(cid); cc.advance=+((cc.advance||0)+advance).toFixed(2) }
+  jl.push({ac:pv.method==='CASH'?'1010':pv.method==='CHEQUE'?'1030':B(pv.bank).ac,dr:amount});
+  post(pv.date,'Receipt '+pv.no,pv.no,jl); rcptFresh();
+  pv.advance=advance;
+  let rem=amount; const ag=pv.against||[];
+  const chosen=S.sales.filter(s=>ag.includes(s.no)&&s.customerId===cid&&s.balance>0);
+  const rest=S.sales.filter(s=>s.customerId===cid&&s.balance>0&&!ag.includes(s.no)).sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+  for(const s of [...chosen,...rest]){ if(rem<=0.005) break; const a=Math.min(rem,s.balance);
+    s.balance=+(s.balance-a).toFixed(2); s.paid=+((s.paid||0)+a).toFixed(2); rem=+(rem-a).toFixed(2) }
+}
+function rcptCheck(pv,v){
+  if(!(+v.amount>0)) return 'Put in the amount.';
+  if(!v.date||v.date>D(today)) return 'The date cannot be in the future.';
+  const c=C(+v.customerId); if(!c||c.id===1) return 'Choose the customer.';
+  if(pv.method==='CHEQUE'){ if(v.method!=='CHEQUE') return 'A cheque stays a cheque: delete this payment and take it again.' }
+  else { if(!['CASH','BANK','CARD'].includes(v.method)) return 'Choose how it was paid.';
+    if(v.method!=='CASH'&&!B(v.bank)) return 'Choose the bank account it went into.' }
+  if(!String(v.why||'').trim()) return 'Say why it is being changed: it goes on the record.';
+  return '';
+}
+const rcptSay=(p)=>`${fmt(p.amount)} ${String(p.method||'').toLowerCase()}, ${p.date}, ${(C(p.customerId)||{}).name||'customer'}`;
+function rcptEditNow(no,v,by){
+  const pv=rcptOf(no); if(!pv) throw new Error('That payment is no longer there');
+  const why=rcptWhy(pv); if(why) throw new Error(why);
+  const bad=rcptCheck(pv,v); if(bad) throw new Error(bad);
+  const was=rcptSay(pv), ch=rcptChq(pv), moved=+v.customerId!==pv.customerId, oldDate=pv.date;
+  rcptUndo(pv);
+  pv.edits=(pv.edits||[]).concat([{at:apStamp(),by,why:String(v.why).trim().slice(0,160),amount:pv.amount,date:pv.date,method:pv.method,bank:pv.bank,customerId:pv.customerId}]);
+  Object.assign(pv,{customerId:+v.customerId,amount:+(+v.amount).toFixed(2),date:v.date,method:v.method,bank:(v.method==='BANK'||v.method==='CARD')?v.bank:null});
+  if(moved) pv.against=[];                     // the bills it was put against were the other customer's
+  rcptPost(pv);
+  if(ch){ ch.amount=pv.amount; ch.party=C(pv.customerId).name; ch.customerId=pv.customerId; if(ch.recvDate===oldDate) ch.recvDate=pv.date }
+  try{ logTrail('other',`Payment ${no} changed by ${by}: ${rcptSay(pv)}. It was: ${was}. Why: ${String(v.why).trim()}`,{ref:no,amount:pv.amount}) }catch(e){}
+  notify('warn',`${by} changed payment ${no}: ${rcptSay(pv)} (it was ${was})`,'receipts');
+}
+function rcptCancelNow(no,why,by){
+  const pv=rcptOf(no); if(!pv) throw new Error('That payment is no longer there');
+  const bad=rcptWhy(pv); if(bad) throw new Error(bad);
+  why=String(why||'').trim().slice(0,160); if(!why) throw new Error('Say why it is being deleted: it goes on the record.');
+  const ch=rcptChq(pv), was=rcptSay(pv);
+  rcptUndo(pv);
+  if(ch){ ch.history=(ch.history||[]).concat([{from:ch.status,to:'CANCELLED',at:D(today),by}]); ch.status='CANCELLED'; ch.changed=D(today);
+    ch.cancelWhy=why; ch.cancelBy=by; ch.cancelAt=apStamp() }
+  S.payments.splice(S.payments.indexOf(pv),1); rcptFresh();
+  S.payVoid=(S.payVoid||[]).concat([{...pv,cancelled:{by,at:apStamp(),why}}]).slice(-500);
+  try{ logTrail('other',`Payment ${no} deleted by ${by}: ${was}. Why: ${why}`,{ref:no,amount:pv.amount}) }catch(e){}
+  notify('warn',`${by} deleted payment ${no}: ${was}. ${why}`,'receipts');
+}
+/* the two buttons on a payment's row */
+function rcptActs(p){
+  const boss=payBoss();
+  if(!boss&&rcptAsked(p.no)) return '<span class="tag warn">waiting for an admin</span>';
+  return `<button class="btn ghost sm" data-act="rcptEdit" data-no="${esA(p.no)}">${boss?'Edit':'Ask to change'}</button> <button class="btn ghost sm" data-act="rcptDel" data-no="${esA(p.no)}">${boss?'Delete':'Ask to delete'}</button>`;
+}
+function rcptEditModal(no){
+  const pv=rcptOf(no); if(!pv) return toast('That payment is no longer there','warn');
+  const cant=rcptWhy(pv); if(cant) return toast(cant,'warn');
+  const boss=payBoss(); if(!boss&&rcptAsked(no)) return toast('Already asked: waiting for an admin','warn');
+  const chq=pv.method==='CHEQUE', hasBank=(S.banks||[]).length>0; let cid=pv.customerId;
+  const m=modal(`<h2>Change payment ${noteEsc(pv.no)}</h2>
+   <div class="muted">Taken ${noteEsc(pv.date)}${pv.by?' by '+noteEsc(pv.by):''}: ${fmt(pv.amount)} ${String(pv.method).toLowerCase()} from ${noteEsc((C(pv.customerId)||{}).name||'')}</div>
+   <div class="f" style="margin-top:10px"><label>Customer</label><div id="reWho" style="font-weight:600;margin-bottom:4px"></div>
+    <input id="reQ" placeholder="put on the wrong customer? type the right one's name, mobile or code" autocomplete="off"><div id="reHits"></div></div>
+   <div class="grid3"><div class="f"><label>Amount</label><input id="reAmt" type="number" step="any" min="0" value="${pv.amount}"></div>
+    <div class="f"><label>Date</label><input id="reDate" type="date" value="${esA(pv.date)}" max="${D(today)}"></div>
+    <div class="f"><label>Paid by</label><select id="reM" ${chq?'disabled':''}>${chq?'<option>CHEQUE</option>':['CASH',...(hasBank?['BANK','CARD']:[])].map(k=>`<option ${pv.method===k?'selected':''}>${k}</option>`).join('')}</select></div></div>
+   <div class="f" id="reBWrap"><label>Into which account</label><select id="reB">${(S.banks||[]).map(b=>`<option value="${b.id}" ${+pv.bank===+b.id?'selected':''}>${noteEsc(b.name)}</option>`).join('')}</select></div>
+   <div class="f"><label>Why is it being changed?</label><input id="reWhy" maxlength="160" placeholder="e.g. keyed 50,000 for 5,000, put on the wrong customer"></div>
+   <div class="muted" id="reMsg">The bills it paid open again, and the payment is put against the customer's bills afresh under the same receipt number.${boss?'':' This goes to an admin to approve first.'}</div>
+   <div style="text-align:right;margin-top:10px"><button class="btn ghost" data-act="closeModal">Cancel</button> <button class="btn tape" id="reOk">${boss?'Save the change':'Ask an admin'}</button></div>`);
+  const g=i=>m.querySelector('#'+i);
+  const who=()=>{ const c=C(cid)||{}; g('reWho').innerHTML=`${noteEsc(c.name||'')} <span class="muted" style="font-weight:400">${noteEsc(c.code||'')}${c.phone?' · '+noteEsc(c.phone):''} · owes ${fmt(Math.max(0,partyBal('C',cid)))}</span>${cid!==pv.customerId?' <span class="tag warn">moved</span>':''}` };
+  const wrap=()=>{ g('reBWrap').style.display=(g('reM').value==='BANK'||g('reM').value==='CARD')?'':'none' };
+  g('reM').onchange=wrap; wrap(); who();
+  g('reQ').oninput=()=>{ const q=g('reQ').value.trim().toLowerCase();
+    const hits=q?S.customers.filter(c=>c.id!==1&&c.active!==false&&(String(c.name||'').toLowerCase().includes(q)||String(c.phone||'').includes(q)||String(c.code||'').toLowerCase().includes(q))).slice(0,8):[];
+    g('reHits').innerHTML=hits.map(c=>`<button class="btn ghost sm" data-recid="${c.id}" style="margin:3px 3px 0 0">${noteEsc(c.name)}${c.phone?' · '+noteEsc(c.phone):''}</button>`).join('');
+    m.querySelectorAll('[data-recid]').forEach(b=>b.onclick=()=>{ cid=+b.dataset.recid; g('reQ').value=''; g('reHits').innerHTML=''; who() }) };
+  const save=()=>{
+    const v={customerId:cid,amount:+g('reAmt').value||0,date:g('reDate').value,method:g('reM').value,bank:+g('reB').value||null,why:g('reWhy').value.trim()};
+    const bad=rcptCheck(pv,v); if(bad) return g('reMsg').textContent=bad;
+    if(v.customerId===pv.customerId&&Math.abs(v.amount-pv.amount)<0.005&&v.date===pv.date&&v.method===pv.method&&(v.method==='CASH'||v.method==='CHEQUE'||+v.bank===+pv.bank)) return g('reMsg').textContent='Nothing has been changed.';
+    if(boss){ try{ rcptEditNow(no,v,S.user.name) }catch(x){ return g('reMsg').textContent=x.message } m.remove(); persist(true); render(); return toast(`${no} changed: ${rcptSay(rcptOf(no))}`,'ok') }
+    requestApproval('rcptChange',`Change payment ${no}: ${rcptSay(pv)} to ${rcptSay({...pv,...v})}`,v.why,{no,vals:v},{keep:true}); m.remove(); render(); toast('Sent to an admin. It changes once approved','warn');
+  };
+  g('reOk').onclick=save;
+  m.querySelectorAll('#reAmt,#reDate,#reWhy').forEach(i=>i.addEventListener('keydown',ev=>{ if(ev.key==='Enter'){ ev.preventDefault(); ev.stopPropagation(); save() } }));
+  g('reAmt').focus(); g('reAmt').select();
+}
+function rcptCancelAsk(no){
+  const pv=rcptOf(no); if(!pv) return toast('That payment is no longer there','warn');
+  const cant=rcptWhy(pv); if(cant) return toast(cant,'warn');
+  const boss=payBoss(); if(!boss&&rcptAsked(no)) return toast('Already asked: waiting for an admin','warn');
+  const c=C(pv.customerId)||{};
+  askBox({title:`Delete payment ${noteEsc(no)}?`,
+    body:`${noteEsc(c.name||'')} · ${fmt(pv.amount)} · ${String(pv.method).toLowerCase()} · ${noteEsc(pv.date)}<br>The payment is taken out of the books: <b>${fmt(pv.amount)}</b> is owed by ${noteEsc(c.name||'them')} again and the bills it paid open again.${pv.method==='CHEQUE'?' Its cheque is marked cancelled.':''} It stays on record as a deleted payment, with your reason.${boss?'':'<br><b>An admin approves it first.</b>'}`,
+    label:'Why is it deleted?',placeholder:'e.g. keyed twice, taken on the wrong customer',ok:boss?'Delete the payment':'Ask for approval',tone:'tape',need:true}).then(why=>{
+    if(why===null) return;
+    if(!boss){ requestApproval('rcptChange',`Delete payment ${no}: ${rcptSay(pv)}`,why,{no,del:true,why},{keep:true}); render(); return toast('Sent to an admin. It is deleted once approved','warn') }
+    try{ rcptCancelNow(no,why,S.user.name) }catch(x){ return toast(x.message,'warn') }
+    persist(true); render(); toast(`${no} deleted: ${fmt(pv.amount)} owed by ${c.name||'them'} again`,'ok');
+  });
 }
 /* which changes a cheque may go through — anything else is refused, and the
    same change twice posts nothing twice */
@@ -13974,6 +14120,29 @@ function webAnswer(q){
   return `I could not find that in our list. Try the item name as it is printed, or call the shop on ${CFG.shop.phone} — someone there will know.`;
 }
 /* ---------- the order desk, inside the ERP ---------- */
+/* 7 Dec 2026 (the owner asked for "Get a quote" on the site): what a customer listed on regalhw.lk/#/quote, with
+   the mobile to call. It comes in with the online orders (S.web.quotes) and stays until someone marks it answered. */
+function webQuoteList(){
+  const all=((S.web||{}).quotes||[]).slice().reverse(); if(!all.length) return '';
+  const open=all.filter(q=>q.status!=='done'), list=open.concat(all.filter(q=>q.status==='done').slice(0,5));
+  const wa=q=>'https://wa.me/'+String(q.phone||'').replace(/\D/g,'').replace(/^0/,'94')+'?text='+encodeURIComponent(`Hello ${q.name}, this is ${(CFG.shop||{}).name||'Regal Hardware'} about your quotation request ${q.no}.`);
+  return `<div class="card" style="margin-bottom:12px">
+   <div style="display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap;margin-bottom:8px"><h2 style="font-size:16px;margin:0">Quotation requests from the website</h2><span class="muted">${open.length?open.length+' to answer':'all answered'}</span></div>
+   <table><tr><th>Request</th><th>When</th><th>Customer</th><th>What they need</th><th>State</th><th></th></tr>
+   ${list.map(q=>`<tr>
+     <td><b>${noteEsc(q.no)}</b></td><td>${noteEsc(q.date||'')}<div class="muted">${noteEsc(q.time||'')}</div></td>
+     <td>${noteEsc(q.name||'')}<div><a href="tel:${noteEsc(q.phone||'')}">${noteEsc(q.phone||'')}</a></div></td>
+     <td><div style="white-space:pre-wrap;max-width:420px">${noteEsc(q.items||'')}</div>${[q.town?'to '+q.town:'',q.when?'by '+q.when:'',q.note||''].filter(Boolean).length?`<div class="muted">${noteEsc([q.town?'to '+q.town:'',q.when?'by '+q.when:'',q.note||''].filter(Boolean).join(' · '))}</div>`:''}</td>
+     <td>${q.status==='done'?`<span class="tag ok">answered</span><div class="muted">${noteEsc(q.doneBy||'')} ${noteEsc(q.doneAt||'')}</div>`:'<span class="tag warn">waiting</span>'}</td>
+     <td><div class="rowacts"><a class="btn ghost sm" href="${noteEsc(wa(q))}" target="_blank" rel="noopener">WhatsApp</a>
+      ${q.status==='done'?'':`<button class="btn tape sm" data-act="webQuoteDone" data-no="${noteEsc(q.no)}">Answered</button>`}</div></td></tr>`).join('')}</table></div>`;
+}
+function webQuoteDone(no){
+  const q=((S.web||{}).quotes||[]).find(x=>x.no===no); if(!q||q.status==='done') return;
+  q.status='done'; q.doneBy=S.user.name; q.doneAt=apStamp();
+  try{ logTrail('other',`Quotation request ${no} from ${q.name} (${q.phone}) marked answered`,{ref:no}) }catch(e){}
+  persist(true); render(); toast(`${no} marked answered`,'ok');
+}
 function webOrders(){
   const os=S.web.orders.slice().reverse();
   const nw=os.filter(o=>o.status==='placed');
@@ -13993,6 +14162,7 @@ function webOrders(){
     <div style="display:flex;gap:6px">
      <button class="btn ghost" data-act="webOpenSite">Open the shop site</button>
      <button class="btn ghost" data-act="webSettings">Site settings</button></div></div></div>
+  ${webQuoteList()}
   <div class="card">
    <table><tr><th>Order</th><th>When</th><th>Customer</th><th>Items</th><th class="n">Value</th><th>How</th><th>State</th><th></th></tr>
    ${os.map(o=>{const c=C(o.cid);return `<tr>
@@ -15765,9 +15935,24 @@ let _ptrHeld=false,_renderAfterPtr=false,_ptrT=null;
 window.addEventListener('pointerdown',()=>{ _ptrHeld=true; clearTimeout(_ptrT); _ptrT=setTimeout(_ptrUp,2000) },true);
 function _ptrUp(){ if(!_ptrHeld) return; _ptrHeld=false; clearTimeout(_ptrT); if(_renderAfterPtr){ _renderAfterPtr=false; setTimeout(()=>render(),0) } }
 window.addEventListener('pointerup',_ptrUp,true); window.addEventListener('pointercancel',_ptrUp,true);
+/* 8 Dec 2026, the owner: "I received a cheque from my customer and entered the exact cheque date, even then the cheque
+   shows to be deposited yesterday" (Sana Nana's). A customer's cheque was kept two ways. Taken in the payment window,
+   date was the day it was taken and the cheque's own date sat in chqDate; taken in "Cheque received", date was the
+   cheque's date and chqDate was the day it was taken. Cheques to deposit, the deposit window and "deposit it today"
+   all go by date, so the first kind came up as due the day it was received. Both now keep the cheque's own date in
+   date and in chqDate (recvDate is the day it was taken), and the ones already in the books are put right here, once,
+   each time the books are new. */
+let _ciArr=null,_ciLen=-1;
+function chqInDates(){
+  const L=S.cheques; if(!Array.isArray(L)||(L===_ciArr&&L.length===_ciLen)) return;
+  _ciArr=L; _ciLen=L.length;
+  for(const c of L){ if(!c||c.dir!=='RECEIVED'||!c.chqDate||c.chqDate===c.date) continue;
+    if(c.manual) c.chqDate=c.date;          // "Cheque received": date was the cheque's own
+    else c.date=c.chqDate }                 // the payment window: chqDate was the cheque's own
+}
 function render(){
   { const ev=window.event; if(_ptrHeld&&ev&&/^(change|blur|focusout)$/.test(ev.type)){ _renderAfterPtr=true; return } }
-  syncBankNames();
+  syncBankNames(); chqInDates();
   if(_rendering) return;
   const wasView=_lastRenderView;                    // renderNow moves it on, so it is taken first
   _rendering=true;
@@ -16238,7 +16423,7 @@ function receipts(){
      <table><tr><th>Receipt</th><th>Date</th><th>Method</th><th class="n">Amount</th><th>Against</th><th></th></tr>
       ${paid.slice(0,10).map(p=>`<tr><td>${p.no}</td><td>${p.date}</td><td>${p.method}</td><td class="n">${fmt(p.amount)}</td>
        <td class="muted">${(p.against||[]).join(', ')||'oldest first'}</td>
-       <td><button class="btn ghost sm" data-act="recVoucher" data-no="${p.no}">Voucher</button></td></tr>`).join('')
+       <td style="white-space:nowrap"><button class="btn ghost sm" data-act="recVoucher" data-no="${p.no}">Voucher</button> ${rcptActs(p)}</td></tr>`).join('')
        ||'<tr><td colspan="6" class="muted">No payments recorded yet.</td></tr>'}</table>
     </div>`;
   }else{
@@ -24065,12 +24250,27 @@ function editPurchaseModal(no){
   const sp=SU(pur.supplierId);
   let lines=pur.lines.map(l=>({...l})), whyNow='';
   const counting=pur.amountOnly&&!pur.lines.length;            // an invoice-total bill being given its goods
-  const m=modal(`<h2>${counting?'Count in the goods on':'Change'} ${sp.name.split(/[–(]/)[0].trim()}'s bill ${pur.supInv}</h2>
+  /* 7 Dec 2026 (the owner: "I want to be able to edit supplier bills that are added to the system"): the bill's own
+     details can be put right here too: their invoice number, its date, the ledger page, the note, the supplier it
+     was booked under (while nothing has been paid on it), and, for a bill booked by its total alone or a previous
+     balance, the total itself, with no goods having to be counted in first. */
+  const bf=isBF(pur), flat=!pur.lines.length&&(!!pur.amountOnly||bf), canMove=!(pur.paid>0.005)&&!(pur.onNote&&!pur.invoiced);
+  let totNow=pur.total;
+  const m=modal(`<h2>Change ${sp.name.split(/[–(]/)[0].trim()}'s bill ${pur.supInv}</h2>
    <div class="muted">Received ${pur.date} as ${pur.no} · billed ${fmt(pur.total)}, ${fmt(pur.paid)} paid</div>
+   <div class="grid3" style="margin-top:10px">
+    <div class="f"><label>Their invoice number</label><input id="epInv" maxlength="60" value="${noteEsc(pur.supInv||'')}" ${bf?'disabled':''}></div>
+    <div class="f"><label>Date on the bill</label><input id="epDate" type="date" value="${noteEsc(pur.date)}" max="${D(today)}"></div>
+    <div class="f"><label>Ledger page</label><input id="epLedger" maxlength="40" value="${noteEsc(pur.ledger||'')}"></div></div>
+   <div class="grid2">
+    <div class="f"><label>Supplier</label><select id="epSup" ${canMove?'':'disabled'}>${S.suppliers.filter(x=>x.active!==false||x.id===sp.id).map(x=>`<option value="${x.id}" ${x.id===sp.id?'selected':''}>${noteEsc(x.name)}</option>`).join('')}</select>${canMove?'':'<div class="muted" style="font-size:12px">Paid on already, so it stays with this supplier</div>'}</div>
+    <div class="f"><label>Note</label><input id="epNote" maxlength="160" value="${noteEsc(pur.note||'')}" ${bf?'disabled':''}></div></div>
    <div id="epBody"></div>`);
   const draw=()=>{
-    const sub=lines.reduce((a,l)=>a+l.qty*l.cost,0), tot=+(sub+(pur.other||0)-(pur.disc||0)).toFixed(2);
+    const sub=lines.reduce((a,l)=>a+l.qty*l.cost,0), tot=flat&&!lines.length?+(+totNow||0).toFixed(2):+(sub+(pur.other||0)-(pur.disc||0)).toFixed(2);
     m.querySelector('#epBody').innerHTML=`
+     ${flat?`<div class="f" style="margin-top:6px"><label>${bf?'Balance brought forward':'Invoice total'}</label><input id="epTot" type="number" step="any" min="0" value="${lines.length?tot:totNow}" ${lines.length?'disabled':''} style="max-width:220px;text-align:right">${lines.length?'<div class="muted" style="font-size:12px">The total now comes from the items below</div>':''}</div>`:''}
+     <div ${bf?'style="display:none"':''}>
      <table style="margin-top:10px"><tr><th>Item</th><th class="n">Qty</th><th class="n">Unit cost</th><th class="n">Amount</th><th class="n">Was</th><th></th></tr>
       ${lines.map((l,i)=>{const p=P(l.pid), o=pur.lines.find(x=>x.pid===l.pid);return `<tr>
         <td>${p.name}<div class="muted">${p.code} · ${fq(p.stock)} ${p.unit} on the floor</div></td>
@@ -24080,14 +24280,15 @@ function editPurchaseModal(no){
         <td><button class="btn ghost sm" data-prm="${i}">✕</button></td></tr>`}).join('')}</table>
      <div class="f" style="margin-top:8px"><label>Add an item that came on this bill</label>
       <input id="epQ" placeholder="name, code, short code or number" autocomplete="off"><div id="epHits"></div></div>
-     ${counting?`<div class="card note" style="margin-top:8px">The invoice came to <b>${fmt(pur.total)}</b>. Enter what came at what it cost, so the goods are on the floor and the bill still comes to the invoice${Math.abs(tot-pur.total)>0.005&&lines.length?` — <b class="rust">${fmt(Math.abs(tot-pur.total))} ${tot>pur.total?'over':'short of'} it</b>`:''}.</div>`:''}
+     </div>
+     ${counting?`<div class="card note" style="margin-top:8px">The invoice came to <b>${fmt(pur.total)}</b>. If only the total was keyed wrong, correct it above. Or enter what came at what it cost, so the goods are on the floor and the bill still comes to the invoice${Math.abs(tot-pur.total)>0.005&&lines.length?` — <b class="rust">${fmt(Math.abs(tot-pur.total))} ${tot>pur.total?'over':'short of'} it</b>`:''}.</div>`:''}
      <div class="paybar" style="margin-top:10px">
       <div><span class="muted">Was</span><b>${fmt(pur.total)}</b></div>
       <div><span class="muted">Becomes</span><b>${fmt(tot)}</b></div>
       <div class="${tot<pur.total?'done':'due'}"><span class="muted">Difference</span><b>${fmt(tot-pur.total)}</b></div>
       ${pur.paid?`<div><span class="muted">Already paid them</span><b>${fmt(pur.paid)}</b></div>`:''}</div>
      <div class="f" style="margin-top:10px"><label>Why is it being changed?</label>
-      <input id="epWhy" placeholder="e.g. five bags short on the lorry, price on their invoice differs" value="${counting&&!whyNow?'goods counted in':noteEsc(whyNow)}"></div>
+      <input id="epWhy" placeholder="e.g. five bags short on the lorry, price on their invoice differs, total keyed wrong" value="${counting&&lines.length&&!whyNow?'goods counted in':noteEsc(whyNow)}"></div>
      <div style="display:flex;justify-content:flex-end;gap:8px">
       <button class="btn ghost" data-act="closeModal">Cancel</button>
       <button class="btn tape" id="epOk">Save the change</button></div>`;
@@ -24095,6 +24296,7 @@ function editPurchaseModal(no){
     m.querySelectorAll('[data-pc]').forEach(el=>el.onchange=()=>{lines[+el.dataset.pc].cost=+el.value||0;draw()});
     m.querySelectorAll('[data-prm]').forEach(b=>b.onclick=()=>{lines.splice(+b.dataset.prm,1);draw()});
     m.querySelector('#epWhy').oninput=e=>{ whyNow=e.target.value };
+    { const et=m.querySelector('#epTot'); if(et&&!et.disabled) et.onchange=()=>{ totNow=+et.value||0; draw() } }
     const q=m.querySelector('#epQ');
     q.oninput=()=>{ const v=q.value.trim().toLowerCase();
       const hits=v?codeExact(v).concat(prodSearch(S.products.filter(p=>p.active!==false),v)).filter((p,i,a)=>a.indexOf(p)===i).slice(0,8):[];
@@ -24107,9 +24309,25 @@ function editPurchaseModal(no){
     const why=(m.querySelector('#epWhy').value||'').trim();
     if(!why) return toast('Say why it is being changed — it goes on the record');
     const keep=lines.filter(l=>l.qty>0);
-    if(!keep.length) return toast('A purchase needs at least one line.');
-    const oldTotal=pur.total;
+    const g=i=>m.querySelector('#'+i), et=g('epTot'); if(et&&!et.disabled) totNow=+et.value||0;
+    const h={supInv:g('epInv').value.trim(),date:g('epDate').value,ledger:g('epLedger').value.trim(),note:g('epNote').value.trim(),sid:+g('epSup').value};
+    const byTotal=flat&&!keep.length, nsp=SU(h.sid), oldTotal=pur.total;
+    // only the details changed: the goods and the stock are left exactly as they are
+    const sameLines=!byTotal&&keep.length===pur.lines.length&&keep.every((l,i)=>{ const o=pur.lines[i]; return o&&o.pid===l.pid&&+o.qty===+l.qty&&+o.cost===+l.cost });
+    if(pur.supInv&&!h.supInv) return toast('Their invoice number cannot be left empty');
+    if(!h.date||h.date>D(today)) return toast('The date on the bill cannot be in the future');
+    if(!nsp) return toast('Choose the supplier');
+    if(nsp.id!==sp.id&&!canMove) return toast('Something has been paid on this bill, so it stays with '+sp.name);
+    if(byTotal){ if(!(+totNow>0)) return toast('What does the bill come to?');
+      if(+totNow<pur.paid-0.005) return toast(`${fmt(pur.paid)} has already been paid on it: the total cannot go below that`) }
+    else if(!keep.length) return toast('A purchase needs at least one line.');
     try{
+    if(byTotal){
+      // booked by its total: the same two accounts it went into take the difference
+      const newTotal=+(+totNow).toFixed(2), d=+(newTotal-oldTotal).toFixed(2);
+      if(Math.abs(d)>0.005) post(D(today),`${bf?'Previous balance':'Purchase'} ${pur.no} changed — ${why}`,pur.no,slines(sl(bf?'3100':'1200',d),sl('2100',-d,{type:'S',id:sp.id})));
+      pur.total=newTotal;
+    } else if(!sameLines){
     const touched=new Set();
     // the correction cannot take the floor below zero: what is left plus the change must stay above nothing
     pur.lines.forEach(l=>{ const k=keep.find(x=>x.pid===l.pid); const after=P(l.pid).stock-l.qty+(k?k.qty:0);
@@ -24125,10 +24343,27 @@ function editPurchaseModal(no){
     if(Math.abs(d)>0.005||Math.abs(inv)>0.005)
       post(D(today),`Purchase ${pur.no} changed — ${why}`,pur.no,slines(sl('1200',inv),sl('5100',cogs),sl('2100',-d,{type:'S',id:sp.id})));
     pur.lines=keep; pur.total=newTotal;
-    pur.edits=(pur.edits||[]).concat([{at:D(today),by:S.user.name,why,from:oldTotal,to:newTotal}]);
+    }
+    // the bill's own details
+    const what=[];
+    if(h.supInv!==String(pur.supInv||'')){ what.push(`invoice number ${pur.supInv||'none'} to ${h.supInv}`); pur.supInv=h.supInv }
+    if(h.date!==pur.date){ what.push(`date ${pur.date} to ${h.date}`);
+      // the entry that booked it moves to the new date with it; later corrections stay on the day they were made
+      S.journal.forEach(j=>{ if(j.ref===pur.no&&j.date===pur.date&&/^(Purchase |Previous balance brought forward)/.test(j.desc||'')&&!/ changed /.test(j.desc||'')) j.date=h.date });
+      pur.date=h.date }
+    if(h.ledger!==String(pur.ledger||'')){ what.push(`ledger page ${pur.ledger||'none'} to ${h.ledger||'none'}`); if(h.ledger) pur.ledger=h.ledger; else delete pur.ledger }
+    if(!bf&&h.note!==String(pur.note||'')){ what.push('note'); pur.note=h.note }
+    if(nsp.id!==sp.id){ const owing=+(pur.total-pur.paid).toFixed(2);
+      // what is owed on it moves from one supplier's account to the other's
+      if(owing>0.005) post(D(today),`Bill ${pur.supInv||pur.no} moved to ${nsp.name}`,pur.no,[{ac:'2100',dr:owing,party:{type:'S',id:sp.id}},{ac:'2100',cr:owing,party:{type:'S',id:nsp.id}}]);
+      what.push(`supplier ${sp.name} to ${nsp.name}`); pur.supplierId=nsp.id }
+    const newTotal=pur.total;
+    if(Math.abs(newTotal-oldTotal)<0.005&&!what.length&&(byTotal||sameLines)){ m.remove(); return toast('Nothing was changed') }
+    pur.edits=(pur.edits||[]).concat([{at:D(today),by:S.user.name,why,from:oldTotal,to:newTotal,...(what.length?{what:what.join(', ')}:{})}]);
+    try{ logTrail('other',`Supplier bill ${pur.no} (${pur.supInv||''}) changed by ${S.user.name}: ${[Math.abs(newTotal-oldTotal)>0.005?`total ${fmt(oldTotal)} to ${fmt(newTotal)}`:'',...what].filter(Boolean).join(', ')||'items'}. Why: ${why}`,{ref:pur.no,amount:newTotal}) }catch(e){}
     notify('warn',`${S.user.name} changed ${sp.name.split(/[–(]/)[0].trim()}'s bill ${pur.supInv}`,'suppliers');
-    m.remove(); render();
-    toast(`${pur.supInv} changed · ${fmt(oldTotal)} to ${fmt(newTotal)}`);
+    m.remove(); persist(true); render();
+    toast(Math.abs(newTotal-oldTotal)>0.005?`${pur.supInv} changed · ${fmt(oldTotal)} to ${fmt(newTotal)}`:`${pur.supInv} changed`);
     }catch(e){ toast(e.message) }
   };
   draw();
@@ -26045,7 +26280,7 @@ const APPROVAL_KINDS=[
 /* Money in and money out. Only the Super Admin, the Owner or an Admin record a payment straight away;
    anyone else's — even someone allowed to approve other things — waits for one of them to say yes, and
    only then does it reach the customer's or supplier's account. */
-const PAY_APPROVALS=['custPay','supPay','supPayPrep','chqCancel','expChange'];
+const PAY_APPROVALS=['custPay','supPay','supPayPrep','chqCancel','expChange','rcptChange'];
 const payBoss=()=>!!(S.user&&(['super admin','superadmin','owner','admin','demo admin'].includes(String(S.user.role||'').toLowerCase())||window.isDemo));
 function payGate(kind,title,detail,data,opts){
   if(payBoss()||(CFG.approvals||{})[kind]===false) return false;
@@ -26054,7 +26289,7 @@ function payGate(kind,title,detail,data,opts){
   return true;
 }
 const payWhat=(ls)=>ls.map(l=>`${String(l.method||'').toLowerCase()} ${fmt(l.amount)}${l.ref||l.no?' ('+escM(l.ref||l.no)+')':''}${l.date&&l.date!==D(today)?' dated '+l.date:''}`).join(' + ');
-const APKIND={...Object.fromEntries(APPROVAL_KINDS),billCancel:'A bill cancelled',expChange:'An expense changed or deleted',listBill:'Billing a customer on the black or red list',openBal:'A previous balance brought forward',partyActive:'A customer or supplier made active again',overLimit:'Credit past a customer’s limit'};
+const APKIND={...Object.fromEntries(APPROVAL_KINDS),billCancel:'A bill cancelled',expChange:'An expense changed or deleted',rcptChange:'A customer payment changed or deleted',listBill:'Billing a customer on the black or red list',openBal:'A previous balance brought forward',partyActive:'A customer or supplier made active again',overLimit:'Credit past a customer’s limit'};
 const canApprove=()=>!!(S.user&&(S.user.role==='Super Admin'||S.user.role==='Owner'||S.user.role==='Admin'||can('approve')));
 /* any stock adjustment — added on an item, a count corrected, a stock take, counts from phones, goods
    written off — waits for an Admin, the Owner or the Super Admin unless one of them is doing it (3 Nov 2026) */
@@ -26092,7 +26327,8 @@ function applyApproval(a){
     case 'openBal': openBalAdd(d.type,d.id,d.amt,d.date,d.note,a.by); break;
     case 'billCancel':{ const inv=S.sales.find(x=>x.no===d.no); if(inv&&(Math.abs(inv.total-d.total)>0.005||Math.abs(inv.paid-d.paid)>0.005)) throw new Error('The bill has changed since this was asked. Ask again.'); billCancelNow(d.no,d.why,S.user.name,a.by); persist(true); break }
     case 'expChange':{ const who=a.by+' (approved by '+S.user.name+')'; if(d.del) expApplyDel(d.no,who); else expApplyEdit(d.no,d.vals,who); break }
-    case 'partyActive': partyActivate(d.type,d.id,S.user.name); break;      // the yes itself is what the till looks for (dirApproved)
+    case 'rcptChange':{ const who=a.by+' (approved by '+S.user.name+')'; if(d.del) rcptCancelNow(d.no,d.why,who); else rcptEditNow(d.no,d.vals,who); break }
+    case 'partyActive': partyActivate(d.type,d.id,S.user.name); break;     // the yes itself is what the till looks for (dirApproved)
     case 'seeFigures':{ if(!payBoss()) throw new Error('Only an admin can open the figures'); break }   // the yes itself opens them, for FIG_MIN minutes (figGrant)
     case 'stockAdj':{ if(d.phoneIds) phonePost(d.phoneIds,true);
       // stock added on an item: so many more than there are when it is approved
@@ -26120,7 +26356,7 @@ function applyApproval(a){
     case 'custRemove':{ const c=C(d.cid); if(!c) throw new Error('Customer no longer exists'); if(partyBal('C',c.id)>0.005) throw new Error('They still owe money'); c.active=false; break }
     case 'custPay':{ const c=C(d.customerId); if(!c) throw new Error('Customer no longer exists');
       const rvs=(d.parts||[]).map(p=>receiveCustomer({customerId:c.id,amount:+p.amount,method:p.method,bank:p.bank,ref:p.ref,chq:p.chq,against:d.against||[],date:d.date||D(today),quiet:true}));
-      if(d.chqMeta){ const ch=S.cheques.at(-1); if(ch) Object.assign(ch,d.chqMeta,{recvDate:d.date||D(today),manual:true}) }
+      if(d.chqMeta){ const ch=S.cheques.at(-1); if(ch) Object.assign(ch,d.chqMeta,d.chqMeta.date?{chqDate:d.chqMeta.date}:{},{recvDate:d.date||D(today),manual:true}) }
       rvs.forEach(rv=>{ if(rv) rv.takenBy=a.by });
       paySlipLink(rvs); payTexts(rvs,{customer:d.sms!==false});
       setTimeout(()=>{ try{ receiptVoucherCombined(rvs,true,true) }catch(e){} },80);
@@ -27944,6 +28180,14 @@ function custBills(c,inv){
      <td>${s.balance>0?`<span class="tag ${d>60?'bad':d>30?'warn':'warn'}">${d>60?'overdue':'outstanding'} · ${d}d</span>`:'<span class="tag ok">paid</span>'}${s.overLimit?' <span class="tag bad">over limit</span>':''}</td>
      <td><div class="rowacts"><button class="btn ghost sm" data-act="billSms" data-no="${s.no}" ${c.phone?'':'disabled'}>Text link</button>${can('cancelBill')||can('adjustInvoice')?`<button class="btn ghost sm" data-act="billEdit" data-no="${s.no}">Edit</button>`:''}</div></td></tr>`}).join('')||'<tr><td colspan="8" class="muted">No bills here.</td></tr>'}</table>`;
 }
+/* payments deleted as keyed by mistake: off the account, kept on record */
+function rcptVoidList(cid){
+  const l=(S.payVoid||[]).filter(p=>p.customerId===cid).reverse(); if(!l.length) return '';
+  return `<h2 style="font-size:15px;margin-top:14px">Deleted payments</h2><div class="muted" style="margin-bottom:6px">Keyed by mistake and taken out of the account. Kept here for the record.</div>
+   <table class="cu-tbl"><tr><th>Receipt</th><th>Date</th><th>How</th><th class="n">Amount</th><th>Deleted</th><th>Why</th></tr>
+   ${l.map(p=>`<tr class="muted"><td>${noteEsc(p.no)}</td><td>${noteEsc(p.date)}</td><td>${noteEsc(String(p.method||'').toLowerCase())}</td><td class="n"><s>${fmt(p.amount)}</s></td>
+     <td>${noteEsc((p.cancelled||{}).at||'')}<div>${noteEsc((p.cancelled||{}).by||'')}</div></td><td>${noteEsc((p.cancelled||{}).why||'')}</td></tr>`).join('')}</table>`;
+}
 function custPayments(c,rc){
   const byMethod=rc.reduce((a,p)=>{a[p.method]=(a[p.method]||0)+p.amount;return a},{});
   return `<div class="chips" style="margin-bottom:8px">${Object.entries(byMethod).map(([m,v])=>`<span class="tag blue">${m.toLowerCase()} ${fmt(v)}</span>`).join(' ')}
@@ -27952,9 +28196,9 @@ function custPayments(c,rc){
    ${rc.map(p=>{const chq=p.method==='CHEQUE'?S.cheques.find(x=>x.ref===p.no):null;
      return `<tr><td><b>${p.no}</b></td><td>${p.date}<div class="muted">${agoTxt(p.date)}</div></td>
      <td>${p.method.toLowerCase()}${p.ref?` <span class="muted">${p.ref}</span>`:''}${chq?` <span class="tag ${chq.status==='CLEARED'?'ok':chq.status==='BOUNCED'?'bad':'warn'}">${chq.status.toLowerCase()}</span>`:''}</td>
-     <td class="n"><b>${fmt(p.amount)}</b>${p.advance>0?`<div class="muted">${fmt(p.advance)} held as credit</div>`:''}</td>
+     <td class="n"><b>${fmt(p.amount)}</b>${p.advance>0?`<div class="muted">${fmt(p.advance)} held as credit</div>`:''}${(p.edits||[]).length?'<div class="muted">changed</div>':''}</td>
      <td class="muted">${(p.against||[]).join(', ')||'oldest bills first'}</td><td class="muted">${p.by||''}</td>
-     <td><div class="rowacts"><button class="btn ghost sm" data-act="rcpt" data-no="${p.no}">Print receipt</button></div></td></tr>`}).join('')||'<tr><td colspan="7" class="muted">Nothing received yet.</td></tr>'}</table>`;
+     <td><div class="rowacts"><button class="btn ghost sm" data-act="rcpt" data-no="${p.no}">Print receipt</button> ${rcptActs(p)}</div></td></tr>`}).join('')||'<tr><td colspan="7" class="muted">Nothing received yet.</td></tr>'}</table>${rcptVoidList(c.id)}`;
 }
 function custStmtFrom(){ const d=new Date(today); if(custStmtRange==='1m') d.setMonth(d.getMonth()-1); else if(custStmtRange==='3m') d.setMonth(d.getMonth()-3); else if(custStmtRange==='12m') d.setFullYear(d.getFullYear()-1); else return ''; return D(d) }
 /* What the customer should be told on their statement (15 Nov 2026, the owner): a bill that was cancelled, a bill
@@ -33648,7 +33892,7 @@ function receiveChequeModal(prefill={}){
       if(payGate('custPay',`Cheque ${escM(no)} from ${escM(c.name)}: ${fmt(amt)}`,`cheque ${escM(no)} · ${escM(bank)} · dated ${date}`,
         {customerId:c.id,amount:amt,parts:[{method:'CHEQUE',amount:amt,ref:no}],against,date:D(today),chqMeta:{bank,date,note}})){ m.remove(); render(); return }
       const rv=receiveCustomer({customerId:c.id,amount:amt,method:'CHEQUE',ref:no,against});
-      const ch=S.cheques.at(-1); ch.bank=bank; ch.date=date; ch.recvDate=D(today); ch.note=note; ch.manual=true;
+      const ch=S.cheques.at(-1); ch.bank=bank; ch.date=date; ch.chqDate=date; ch.recvDate=D(today); ch.note=note; ch.manual=true;
     }
     m.remove(); render(); toast(`Cheque ${no} recorded · ${fmt(amt)}${CHQ_DAYS(date)>0?` · bankable in ${CHQ_DAYS(date)} days`:''}`);
   };
@@ -38013,6 +38257,7 @@ document.addEventListener('click',e=>{
     acTab:()=>{ acTab=a.dataset.t; acQ=''; if(a.dataset.go) go('acctdesk'); else render() }, acShow:()=>{ acShow=a.dataset.t; render() }, acAttach:()=>acAttach(a.dataset.no,true), acUndo:()=>acAttach(a.dataset.no,false),
     recPay:()=>custPayModal(+a.dataset.id),
     recVoucher:()=>{const rv=S.payments.find(x=>x.no===a.dataset.no); receiptVoucher(rv)},
+    rcptEdit:()=>rcptEditModal(a.dataset.no), rcptDel:()=>rcptCancelAsk(a.dataset.no),
     recRemind:()=>remindModal([+a.dataset.id]),
     recTick:()=>{ const id=+a.dataset.id; a.checked?recTicked.add(id):recTicked.delete(id); render() },
     recTickAll:()=>{ const rows=[...document.querySelectorAll('.rec-owe [data-act="recTick"]')].map(x=>+x.dataset.id); if(a.checked) rows.forEach(id=>recTicked.add(id)); else rows.forEach(id=>recTicked.delete(id)); render() },
@@ -38193,7 +38438,7 @@ document.addEventListener('click',e=>{
     webCouriers:()=>webCouriers(),
     webBill:()=>webBill(a.dataset.no),
     webPriceBulk:()=>webPriceBulk(),
-    webOpenSite:()=>go('site'),
+    webOpenSite:()=>go('site'), webQuoteDone:()=>webQuoteDone(a.dataset.no),
     webSettings:()=>{ siteTab='settings'; go('site'); render() },
     navUpdate:()=>checkForUpdates(),
     navSignOut:()=>{ const b=document.getElementById('logoutBtn'); if(b) b.click() },
