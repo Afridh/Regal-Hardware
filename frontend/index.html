@@ -6311,6 +6311,20 @@ function ownerPhones(){
 }
 const ownerMails=()=>{ const out=[]; for(const x of [(CFG.shop||{}).ownerMail,(CFG.shop||{}).owner2Mail,...String((CFG.mail||{}).owner||'').split(/[,;\s]+/)]){ const m=String(x||'').trim().toLowerCase(); if(isEmail(m)&&!out.includes(m)) out.push(m) } return out };
 const ownersSay=()=>{ const p=ownerPhones(); return p.length?p.join(' and '):'no mobile in Shop details → Owners' };
+/* 8 Dec 2026, the owner: "mail whenever the action is taken, like the local message". Everything the till texts the
+   owners (each bill, each payment, the day's summary, leave) goes through here: a text to each owner's mobile and
+   the same words to each owner's email, shown on the Messages page like the texts. `except` is the last 9 digits of
+   a number not to text (an owner who is the customer on the bill). The email copy is switched off with
+   Settings → Messages → Email → "Email the owners every text they get" (CFG.mail.ownerTexts). */
+function ownerSend(body,{except}={}){
+  const to=ownerPhones().filter(o=>!except||o.slice(-9)!==except);
+  to.forEach(o=>sms(o,body,'owner'));
+  const mc=CFG.mail||{};
+  if(!window.isDemo&&!window.privacyOn&&mc.host&&mc.ownerTexts!==false&&window.regalBridge&&regalBridge.online())
+    ownerMails().forEach(a=>{ try{ mailText(a,letter('owner',body),body) }catch(e){} });
+  return to;
+}
+const ownerReach=()=>ownerPhones().length>0||ownerMails().length>0;
 function ownerMailNow(kind,subject,rows,note){
   try{
     const mc=CFG.mail||{};
@@ -6623,18 +6637,17 @@ function ownerSmsWant(inv,{total,credit}={}){
   return asked?{send:true,kind}:{send:false,why:`the owner only asked about ${want} bills`,kind};
 }
 function ownerTell(inv,c,{total,credit,by,v}={}){
-  const owners=ownerPhones();
-  if(!owners.length) return {send:false,why:'no owner mobile in Settings → Shop details → Owners'};
+  if(!ownerReach()) return {send:false,why:'no owner mobile or email in Settings → Shop details → Owners'};
   const w=ownerSmsWant(inv,{total,credit});
   if(!w.send) return w;
-  // the customer's own copy already went to that number; one is enough (the other owner still hears)
+  // the customer's own copy already went to that number; one is enough (the other owner, and the emails, still go)
   const cp=c&&c.phone?String(c.phone).replace(/\D/g,'').slice(-9):'';
-  const to=owners.filter(o=>!cp||o.slice(-9)!==cp);
-  if(!to.length) return {send:false,why:'the customer is the owner',kind:w.kind};
+  if(!ownerPhones().some(o=>!cp||o.slice(-9)!==cp)&&!ownerMails().length) return {send:false,why:'the customer is the owner',kind:w.kind};
   const balancePart=w.kind==='credit'
     ? `\nOn credit: ${fmt(credit)}\nThey now owe: ${v.outstanding}`
     : (w.kind==='return'?'\nGoods back':'');
-  try{ const body=tpl('ownerBill',{...v,kind:w.kind.charAt(0).toUpperCase()+w.kind.slice(1)+' bill',by:by||'—',balancePart}); to.forEach(o=>sms(o,body,'owner')) }
+  let to=[];
+  try{ to=ownerSend(tpl('ownerBill',{...v,kind:w.kind.charAt(0).toUpperCase()+w.kind.slice(1)+' bill',by:by||'—',balancePart}),{except:cp}) }
   catch(e){ return {send:false,why:e.message,kind:w.kind} }
   return {send:true,kind:w.kind,to};
 }
@@ -8927,6 +8940,7 @@ function settings(){
     <div class="f"><label>Goes to</label><div>${ownerMails().length?noteEsc(ownerMails().join(' and ')):'<span class="rust">No owner email yet</span>'} <span class="muted">· the owners' emails are set in <a href="#" data-settab="shop">Shop details → Owners</a></span></div></div>
     ${(()=>{ const mc=CFG.mail||{}, ck=(k,txt)=>`<label class="chk"><input type="checkbox" data-set="mail.${k}" ${mc[k]!==false?'checked':''}> ${txt}</label>`;
       return `<div class="grid2" style="margin-top:6px">
+       <div class="f" style="grid-column:1/-1"><label>Every text the owners get</label>${ck('ownerTexts','Email the owners the same message, at the same moment: each bill, the day\'s summary, camera alarms, ratings, leave, staff not in')}</div>
        <div class="f"><label>Straight away</label>${ck('ownerNow','Email the owner the moment it happens')}
         <div style="padding-left:22px">${OWNER_MAIL_KINDS.map(([k,l])=>ck(k,l)).join('<br>')}</div></div>
        <div class="f"><label>Once a day</label>${ck('ownerDay','One email with the whole day: every invoice, payments in and out, supplier bills, expenses, cash borrowed and lent, and anything changed or deleted')}
@@ -18093,8 +18107,8 @@ function closeSummaryVars(day,rec){
   return {date:day,bills:String(sold.length),sales:money2(total),cash:money2(cash),credit:money2(credit),profit:money2(profit),collected:money2(collected),expenses:money2(expenses),drawer,outstanding:money2(owe),unusual};
 }
 function deTellOwner(rec){
-  const m=CFG.msg||{}, to=ownerPhones(), day=rec&&rec.date||D(today);   // both owners (8 Dec 2026)
-  if(m.autoSummary===false||!to.length) return;
+  const m=CFG.msg||{}, day=rec&&rec.date||D(today);   // both owners, by text and email (8 Dec 2026)
+  if(m.autoSummary===false||!ownerReach()) return;
   S.summarySent=S.summarySent||{};
   if(S.summarySent[day]) return;                          // the server sent it already, at the shop's time
   // the books here may not have caught up with the server yet: ask it straight (no answer — no internet — and it goes from here)
@@ -18102,7 +18116,7 @@ function deTellOwner(rec){
     const body=tpl('closingSummary',closeSummaryVars(day,rec));
     const by=Object.entries(rec.paidBy||{}).filter(([k])=>k!=='Expenses').map(([k,v])=>`${k}: ${money2(v)}`);
     const text=body+(rec.paidOut?`\n${by.join('\n')}${by.length?'\n':''}All money paid out: ${money2(rec.paidOut)}`:'');
-    to.forEach(o=>sms(o,text,'owner'));
+    ownerSend(text);
     S.summarySent[day]='till'; persist(true);
   }catch(e){ /* the day is closed whether or not the text got out */ } };
   return fetch('/api/dues/summary/'+day,{headers:{'Authorization':'Bearer '+(window.regalBridge?regalBridge.token():'')}}).then(r=>r.ok?r.json():{}).catch(()=>({}))
@@ -26630,9 +26644,9 @@ function lvTell(l,ok,note){
   if(ph){ try{ sms(ph,txt,'staff') }catch(e){} }
   else setTimeout(()=>toast(`No mobile for ${l.who} — they were not texted. Add it on their employee card (People → Attendance & pay).`,'warn'),300);
   notify('people',`${l.who}'s leave ${when} ${ok?'approved':'turned down'} by ${S.user.name}`,'leave',{forApprovers:true});
-  if(LVC().tellOwner&&ownerPhones().length){
+  if(LVC().tellOwner&&ownerReach()){
     const own=`Leave ${ok?'approved':'turned down'}.\nName: ${l.who} (${lvGroupName(lvGroup(l.who)).toLowerCase()})\nDates: ${when}\nDays: ${days}\nType: ${type}\n${ok?'Approved':'Turned down'} by: ${S.user.name}${!ok&&note?`\nReason: ${note}`:''}`;
-    ownerPhones().filter(x=>x.slice(-9)!==String(ph||'').replace(/\D/g,'').slice(-9)).forEach(p=>{ try{ sms(p,own) }catch(e){} }) }
+    try{ ownerSend(own,{except:String(ph||'').replace(/\D/g,'').slice(-9)}) }catch(e){} }
 }
 /* who may ask for leave in somebody else's name: an approver, or whoever keeps the staff's pay (Accounts) */
 const lvForOthers=()=>canApprove()||can('payroll');

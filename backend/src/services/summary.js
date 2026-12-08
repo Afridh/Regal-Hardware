@@ -9,7 +9,7 @@
 import { query } from '../db.js';
 import { letter } from '../lib/letter.js';
 import { readBooks } from './dues.js';
-import { ownerPhones } from '../lib/owners.js';
+import { ownerPhones, ownerMails, mailOwners } from '../lib/owners.js';
 
 const TZ = 'Asia/Colombo';
 export const SUM_TPL = "Today's summary ({date}):\nBills: {bills}\nSales: {sales}\nCash: {cash} · Credit: {credit}\nProfit: {profit}\nCollected from customers: {collected}\nExpenses: {expenses}\nDrawer: {drawer}\nCustomers owe: {outstanding}\n{unusual}";
@@ -58,8 +58,8 @@ export async function summaryTick(send, booksEdit) {
   const data = await readBooks(); if (!data) return;
   const CFG = data.CFG || {}, S = data.S || {};
   if ((CFG.msg || {}).autoSummary === false) return;
-  const to = ownerPhones(CFG);   // both owners (8 Dec 2026)
-  if (!to.length) return;
+  const to = ownerPhones(CFG);   // both owners (8 Dec 2026), by text and by email
+  if (!to.length && !ownerMails(CFG).length) return;
   const day = todayHere(), at = String((CFG.bill || {}).summaryTime || '19:30');
   if (hhmm() < at || (S.summarySent || {})[day]) return;
   await ensure();
@@ -71,6 +71,7 @@ export async function summaryTick(send, booksEdit) {
     const body = letter(CFG, 'owner', fill(tpl, { shop: (CFG.shop || {}).name || '', ...summaryOf(data, day) }));
     let went = 0, last = null;
     for (const t of to) { try { await send(CFG.msg || {}, t, body); went++; } catch (e) { last = e; } }
+    if (await mailOwners(CFG, body)) went++;
     if (!went && last) throw last;
     await query(`UPDATE sum_runs SET ok = true WHERE day = $1`, [day]);
     if (booksEdit) await booksEdit('regal', 'closing summary', (d) => { d.S = d.S || {}; d.S.summarySent = { ...(d.S.summarySent || {}), [day]: 'server' }; }, { full: true }).catch(() => {});

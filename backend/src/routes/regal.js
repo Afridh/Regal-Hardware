@@ -2,6 +2,7 @@
 import { Router } from 'express';
 import { touchPresence } from '../lib/presence.js';
 import { staffTexts, sendStaffTexts, breakOverTexts, lateTexts } from '../lib/staffTexts.js';
+import { mailOwners } from '../lib/owners.js';
 import jwt from 'jsonwebtoken';
 import crypto from 'node:crypto';
 import { query, withTransaction, dbKind } from '../db.js';
@@ -1449,7 +1450,7 @@ async function lateWatch(data) {
   };
   const list = [];
   for (const t of lt.people) if (await fresh('late|' + lt.date + '|' + t.empId)) list.push(t);
-  if (lt.owner.length && await fresh('lateown|' + lt.date)) list.push(...lt.owner);
+  if (lt.owner.length && await fresh('lateown|' + lt.date)) { list.push(...lt.owner); mailOwners(data.CFG, lt.owner[0].body); }   // and by email (8 Dec 2026)
   if (list.length) sendStaffTexts(data, list, sendViaProvider);
 }
 async function breakWatch() {

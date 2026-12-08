@@ -3,6 +3,7 @@
 // numbers separated by commas, as before); the second is CFG.shop.owner2. Emails: CFG.shop.ownerMail and
 // CFG.shop.owner2Mail. Everything that texts or emails "the owner" goes to all of them, through these two.
 // Keep in step with ownerPhones()/ownerMails() in frontend/index.html.
+import nodemailer from 'nodemailer';
 const isMail = (s) => /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(String(s || '').trim());
 
 /** every owner mobile, as 07XXXXXXXX where it can be, each once */
@@ -28,4 +29,25 @@ export function ownerMails(CFG) {
   const out = [];
   for (const x of raw) { const m = String(x || '').trim().toLowerCase(); if (isMail(m) && !out.includes(m)) out.push(m); }
   return out;
+}
+
+/* 8 Dec 2026, the owner: "mail whenever the action is taken, like the local message". Every text the server sends
+   the owners (the day's summary, camera alarms, ratings, a customer saying they paid, staff not in) goes to the
+   owners' emails as well, the same words, through the shop's mail server (Settings → Messages → Email). Switched
+   off with CFG.mail.ownerTexts === false. Never throws: the text has already gone either way. */
+export async function mailOwners(CFG, body) {
+  try {
+    const cfg = CFG?.mail || {}, to = ownerMails(CFG);
+    if (cfg.ownerTexts === false || !cfg.host || !cfg.user || !cfg.pass || !to.length || !String(body || '').trim()) return false;
+    const shop = String(CFG?.shop?.name || 'Regal Hardware').replace(/^REGAL HARDWARE$/, 'Regal Hardware');
+    const raw = String(cfg.from || '').trim(), m = raw.match(/^"?([^"<]*?)"?\s*<[^>]*>\s*$/);
+    const name = (m ? m[1].trim() : (raw && !raw.includes('@') ? raw : '')) || shop;
+    const first = String(body).split('\n').map(x => x.trim()).find(x => x && !/^(dear|hi|hello|ayubowan)\b/i.test(x)) || 'A message for the owner';
+    const line = first.replace(/[.:,;\s]+$/, '');
+    const esc = (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    await nodemailer.createTransport({ host: cfg.host, port: +cfg.port || 587, secure: (+cfg.port || 587) === 465 || cfg.secure === true, auth: { user: cfg.user, pass: cfg.pass }, connectionTimeout: 20000 })
+      .sendMail({ from: { name, address: String(cfg.user).trim() }, to: to.join(', '), subject: `${shop}: ${line.length > 80 ? line.slice(0, 77) + '…' : line}`,
+        text: String(body), html: '<div style="font:15px/1.55 Arial,Helvetica,sans-serif;color:#1d1b1c">' + esc(body).replace(/\n/g, '<br>') + '</div>' });
+    return true;
+  } catch (e) { console.warn('owner email:', e.message); return false; }
 }
