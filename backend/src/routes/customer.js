@@ -10,6 +10,7 @@ import { query } from '../db.js';
 import { HttpError, asyncHandler } from '../lib/errors.js';
 import { sendViaProvider, regalAuth, mayRevealCode } from './regal.js';
 import { letter } from '../lib/letter.js';
+import { ownerPhones } from '../lib/owners.js';
 import { guardCode, guardPassword, sendingCode } from '../lib/tries.js';
 import { ensureLogins, inviteMany, startersFor, suggestUser, addLogin, setLogin, removeLogin, listLogins, findLogin, cleanUser, loginLine,
          askForLogin, myRequests, waitingRequests, waitingCount, acceptRequest, rejectRequest } from '../services/portalLogins.js';
@@ -545,12 +546,12 @@ r.post('/b/:id/feedback', asyncHandler(async (req, res) => {
   const note = String(req.body?.note || '').replace(/\s+/g, ' ').trim().slice(0, 300);
   await query(`INSERT INTO cust_inbox (cid, kind, data) VALUES ($1, 'feedback', $2)`, [inv.customerId || 0, JSON.stringify({ no: inv.no, link: id, stars, tags, note })]);
   res.json({ ok: true });
-  const cfg = data?.CFG?.msg || {}, owner = String(data?.CFG?.shop?.owner || '').split(/[,;\s]+/)[0];
-  if (cfg.fbOwner !== false && cfg.live && cfg.apiUrl && cfg.apiKey && owner) {
+  const cfg = data?.CFG?.msg || {}, owners = ownerPhones(data?.CFG);   // both owners (8 Dec 2026)
+  if (cfg.fbOwner !== false && cfg.live && cfg.apiUrl && cfg.apiKey && owners.length) {
     const cust = (S.customers || []).find(x => x.id === inv.customerId);
     const who = cust && cust.id !== 1 ? cust.name : 'A walk-in customer';
     const body = `${stars <= 2 ? 'An unhappy customer: ' : ''}${'★'.repeat(stars)}${'☆'.repeat(5 - stars)} from ${who} on bill ${inv.no}${inv.by ? ' (served by ' + inv.by + ')' : ''}${tags.length ? '\n' + tags.join(', ') : ''}${note ? '\n"' + note + '"' : ''}${stars <= 2 ? '\nIt is waiting in the Action centre to be followed up.' : ''}`;
-    sendViaProvider(cfg, owner, letter(data.CFG, 'owner', body)).catch(e => console.error('feedback sms failed', e.message));
+    for (const owner of owners) sendViaProvider(cfg, owner, letter(data.CFG, 'owner', body)).catch(e => console.error('feedback sms failed', e.message));
   }
 }));
 
@@ -737,8 +738,10 @@ r.post('/paid', custAuth, asyncHandler(async (req, res) => {
     [req.cust.cid, JSON.stringify({ amount, method, ref: String(req.body?.ref || '').slice(0, 60), note: String(req.body?.note || '').slice(0, 200), against: Array.isArray(req.body?.against) ? req.body.against.slice(0, 20) : [] })]);
   // tell the shop at once as well, if texting is set up
   const cfg = data?.CFG?.msg;
-  if (cfg?.live && cfg.apiUrl && cfg.apiKey && data?.CFG?.shop?.owner) {
-    try { await sendViaProvider(cfg, data.CFG.shop.owner, `${c?.name || 'A customer'} says they paid ${amount.toFixed(2)} by ${method.toLowerCase()}. It is waiting on their account.`); } catch { /* the notice is enough */ }
+  if (cfg?.live && cfg.apiUrl && cfg.apiKey) {
+    for (const to of ownerPhones(data?.CFG)) {   // both owners (8 Dec 2026)
+      try { await sendViaProvider(cfg, to, `${c?.name || 'A customer'} says they paid ${amount.toFixed(2)} by ${method.toLowerCase()}. It is waiting on their account.`); } catch { /* the notice is enough */ }
+    }
   }
   res.json({ ok: true, id: Number(row.id) });
 }));

@@ -9,6 +9,7 @@
 import { query } from '../db.js';
 import { letter } from '../lib/letter.js';
 import { readBooks } from './dues.js';
+import { ownerPhones } from '../lib/owners.js';
 
 const TZ = 'Asia/Colombo';
 export const SUM_TPL = "Today's summary ({date}):\nBills: {bills}\nSales: {sales}\nCash: {cash} · Credit: {credit}\nProfit: {profit}\nCollected from customers: {collected}\nExpenses: {expenses}\nDrawer: {drawer}\nCustomers owe: {outstanding}\n{unusual}";
@@ -57,8 +58,8 @@ export async function summaryTick(send, booksEdit) {
   const data = await readBooks(); if (!data) return;
   const CFG = data.CFG || {}, S = data.S || {};
   if ((CFG.msg || {}).autoSummary === false) return;
-  const to = String((CFG.shop || {}).owner || '').split(/[,;\s]+/)[0];
-  if (!to) return;
+  const to = ownerPhones(CFG);   // both owners (8 Dec 2026)
+  if (!to.length) return;
   const day = todayHere(), at = String((CFG.bill || {}).summaryTime || '19:30');
   if (hhmm() < at || (S.summarySent || {})[day]) return;
   await ensure();
@@ -67,7 +68,10 @@ export async function summaryTick(send, booksEdit) {
   await query(`INSERT INTO sum_runs (day) VALUES ($1)`, [day]);
   const tpl = (CFG.tpl && CFG.tpl.closingSummary && CFG.tpl.closingSummary.text) || SUM_TPL;
   try {
-    await send(CFG.msg || {}, to, letter(CFG, 'owner', fill(tpl, { shop: (CFG.shop || {}).name || '', ...summaryOf(data, day) })));
+    const body = letter(CFG, 'owner', fill(tpl, { shop: (CFG.shop || {}).name || '', ...summaryOf(data, day) }));
+    let went = 0, last = null;
+    for (const t of to) { try { await send(CFG.msg || {}, t, body); went++; } catch (e) { last = e; } }
+    if (!went && last) throw last;
     await query(`UPDATE sum_runs SET ok = true WHERE day = $1`, [day]);
     if (booksEdit) await booksEdit('regal', 'closing summary', (d) => { d.S = d.S || {}; d.S.summarySent = { ...(d.S.summarySent || {}), [day]: 'server' }; }, { full: true }).catch(() => {});
   } catch (e) {

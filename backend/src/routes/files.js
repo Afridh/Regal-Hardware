@@ -7,6 +7,8 @@ import nodemailer from 'nodemailer';
 import { query } from '../db.js';
 import { HttpError, asyncHandler } from '../lib/errors.js';
 import { regalAuth } from './regal.js';
+import { readBooks } from '../services/dues.js';
+import { sendDayMail, ownerMailTick } from '../services/ownerMail.js';
 
 const r = Router();
 const secret = () => process.env.JWT_SECRET || 'regal';
@@ -130,5 +132,15 @@ r.post('/mail/test', regalAuth, asyncHandler(async (req, res) => {
   const info = await transport(cfg).sendMail({ from: fromOf(cfg, shop), to, subject: `${shop.name || 'Regal Hardware'}: test email from the till`, text: 'If you can read this, email from the till is working.' });
   res.json({ ok: true, status: 'Sent to ' + to, id: info.messageId });
 }));
+
+/* the owner's day email (services/ownerMail.js): sent now, by hand, from Settings → Messages → Email */
+r.post('/mail/owner-day', regalAuth, asyncHandler(async (req, res) => {
+  const day = /^d{4}-dd-dd$/.test(String(req.body?.day || '')) ? req.body.day : new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Colombo' });
+  const data = await readBooks(); if (!data) throw new HttpError(400, 'No books yet');
+  try { const to = await sendDayMail(data, day, { transport, fromOf }); res.json({ ok: true, status: `The day email for ${day} went to ${to.join(', ')}` }); }
+  catch (e) { throw new HttpError(400, e.message || 'It did not go'); }
+}));
+/* and once a day by itself, at the time set (not on serverless hosting, where nothing stays running) */
+if (!process.env.VERCEL && process.env.NODE_ENV !== 'test') setInterval(() => { ownerMailTick({ transport, fromOf }).catch(e => console.warn('owner day email:', e.message)); }, 60 * 1000).unref?.();
 
 export default r;

@@ -6227,7 +6227,7 @@ const phone9=(n)=>String(n||'').replace(/\D/g,'').slice(-9);
    member of staff who also buys here was being written to as "Dear Supplier" on their own bills. */
 function msgAudience(to){
   const p=phone9(to); if(p.length<9) return 'customer';
-  if(String(CFG.shop.owner||'').split(/[,;\s]+/).some(x=>phone9(x)===p)) return 'owner';
+  if(ownerPhones().some(x=>phone9(x)===p)) return 'owner';
   if((S.customers||[]).some(c=>c.active!==false&&phone9(c.phone)===p)) return 'customer';
   if((S.suppliers||[]).some(s=>phone9(s.phone)===p)) return 'supplier';
   if((S.trades||[]).some(x=>x.active!==false&&phone9(x.phone)===p)) return 'trade';
@@ -6291,6 +6291,47 @@ function mailText(to,body,plain){
     .catch(e=>end('Email failed — '+(e.message||'network')));
   return m;
 }
+/* 8 Dec 2026, the owner: "can we send the owner's messages to the owner's mail — invoices, cash borrowing, expenses,
+   all of it". Two kinds. The moment money moves outside a sale (an expense, cash borrowed or lent, a payment taken,
+   changed or deleted, a supplier bill or payment) this till emails the owner straight away. Every invoice, with all
+   of the rest, comes in one email for the whole day, sent by the server (backend/src/services/ownerMail.js) at the
+   time set, so it goes even on a day nobody closes. Settings → Messages → Email → The owner's email. */
+const OWNER_MAIL_KINDS=[['ownerExp','Expenses'],['ownerCircle','Cash borrowed and lent'],['ownerPay','Payments and supplier bills']];
+/* The shop's two owners (8 Dec 2026, the owner asked): Settings → Shop details → Owners, each with a name, a mobile
+   and an email. Every text and email to "the owner" goes to both. Owner 1's mobile is CFG.shop.owner as it always
+   was; owner 2's is CFG.shop.owner2; their emails CFG.shop.ownerMail / owner2Mail. Keep in step with
+   backend/src/lib/owners.js. */
+function ownerPhones(){
+  // "0771234567, 0777654321" is two numbers; "+94 77 123 4567" is one
+  const pieces=v=>String(v||'').split(/[,;/]+/).flatMap(x=>x.replace(/\D/g,'').length>12?x.split(/\s+/):[x]);
+  const raw=[...pieces((CFG.shop||{}).owner),...pieces((CFG.shop||{}).owner2)], out=[], seen=new Set();
+  for(const x of raw){ let d=String(x||'').replace(/\D/g,''); if(d.startsWith('94')&&d.length===11) d='0'+d.slice(2);
+    if(d.length<9||seen.has(d.slice(-9))) continue; seen.add(d.slice(-9)); out.push(d) }
+  return out;
+}
+const ownerMails=()=>{ const out=[]; for(const x of [(CFG.shop||{}).ownerMail,(CFG.shop||{}).owner2Mail,...String((CFG.mail||{}).owner||'').split(/[,;\s]+/)]){ const m=String(x||'').trim().toLowerCase(); if(isEmail(m)&&!out.includes(m)) out.push(m) } return out };
+const ownersSay=()=>{ const p=ownerPhones(); return p.length?p.join(' and '):'no mobile in Shop details → Owners' };
+function ownerMailNow(kind,subject,rows,note){
+  try{
+    const mc=CFG.mail||{};
+    if(window.isDemo||window.privacyOn||!mc.host||mc.ownerNow===false||mc[kind]===false) return false;
+    const to=ownerMails(); if(!to.length) return false;
+    if(!(window.regalBridge&&regalBridge.online()&&regalBridge.token())) return false;
+    const who=(S.user&&S.user.name)||'—', when=D(today)+' '+new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
+    const all=[...(rows||[]),['By',who],['When',when]].filter(r=>r&&r[1]!==undefined&&r[1]!==null&&r[1]!=='');
+    const esc=(x)=>String(x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    const text=subject+'\n\n'+all.map(r=>r[0]+': '+r[1]).join('\n')+(note?'\n\n'+note:'');
+    const html='<div style="font:15px/1.5 Arial,Helvetica,sans-serif;color:#1d1b1c"><h2 style="font-size:18px;margin:0 0 10px">'+esc(subject)+'</h2>'
+      +'<table style="border-collapse:collapse">'+all.map(r=>'<tr><td style="padding:4px 14px 4px 0;color:#666;vertical-align:top">'+esc(r[0])+'</td><td style="padding:4px 0"><b>'+esc(r[1])+'</b></td></tr>').join('')+'</table>'
+      +(note?'<p style="margin-top:12px">'+esc(note)+'</p>':'')+'<p style="margin-top:16px;color:#888;font-size:12px">'+esc(shopNice())+' · sent by the till</p></div>';
+    for(const addr of to) fetch('/api/files/mail/send',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+regalBridge.token()},
+        body:JSON.stringify({to:addr,subject:shopNice()+': '+subject,text,html})})
+      .then(async r=>{ if(!r.ok){ const j=await r.json().catch(()=>({})); notify('warn',`The owner's email "${subject}" did not go to ${addr}: ${j.error||r.status}`,'settings') } })
+      .catch(e=>notify('warn',`The owner's email "${subject}" did not go: ${e.message||'no connection'}`,'settings'));
+    return true;
+  }catch(e){ return false }
+}
+const omC=(id)=>(C(id)||{}).name||'customer', omS=(id)=>(SU(id)||{}).name||'supplier';
 function sms(to,body,aud,copy){
   if(typeof isEmail==='function'&&isEmail(to)){                      // no mobile on the account: the email carries it
     if(!aud&&tpl.last&&tpl.last.body===body) aud=TPL_AUD[tpl.last.key]||'customer';
@@ -6582,19 +6623,20 @@ function ownerSmsWant(inv,{total,credit}={}){
   return asked?{send:true,kind}:{send:false,why:`the owner only asked about ${want} bills`,kind};
 }
 function ownerTell(inv,c,{total,credit,by,v}={}){
-  const own=String((CFG.shop&&CFG.shop.owner)||'').replace(/\D/g,'');
-  if(!own) return {send:false,why:'no owner mobile in Settings → Shop details'};
+  const owners=ownerPhones();
+  if(!owners.length) return {send:false,why:'no owner mobile in Settings → Shop details → Owners'};
   const w=ownerSmsWant(inv,{total,credit});
   if(!w.send) return w;
-  // the customer's own copy already went to this number; one is enough
-  if(c&&c.phone&&String(c.phone).replace(/\D/g,'').slice(-9)===own.slice(-9))
-    return {send:false,why:'the customer is the owner',kind:w.kind};
+  // the customer's own copy already went to that number; one is enough (the other owner still hears)
+  const cp=c&&c.phone?String(c.phone).replace(/\D/g,'').slice(-9):'';
+  const to=owners.filter(o=>!cp||o.slice(-9)!==cp);
+  if(!to.length) return {send:false,why:'the customer is the owner',kind:w.kind};
   const balancePart=w.kind==='credit'
     ? `\nOn credit: ${fmt(credit)}\nThey now owe: ${v.outstanding}`
     : (w.kind==='return'?'\nGoods back':'');
-  try{ sms(own, tpl('ownerBill',{...v,kind:w.kind.charAt(0).toUpperCase()+w.kind.slice(1)+' bill',by:by||'—',balancePart}),'owner') }
+  try{ const body=tpl('ownerBill',{...v,kind:w.kind.charAt(0).toUpperCase()+w.kind.slice(1)+' bill',by:by||'—',balancePart}); to.forEach(o=>sms(o,body,'owner')) }
   catch(e){ return {send:false,why:e.message,kind:w.kind} }
-  return {send:true,kind:w.kind};
+  return {send:true,kind:w.kind,to};
 }
 /* ==================== KEEPING THE BOOKS IN STEP ====================
    Two rules everything below keeps to.
@@ -6693,6 +6735,7 @@ function receivePurchase({supplierId,supInv,lines,other=0,date=D(today),pay,file
       {supplierId,amount:+pay.amount,lines:[pay],against:[pur.no],date},{keep:true})) paySupplier({supplierId,date,lines:[pay]});
     else pur.payWaiting=true;
   }
+  ownerMailNow('ownerPay',`Supplier bill ${fmt(pur.total)} from ${omS(supplierId)}`,[['Their invoice',pur.supInv||''],['Goods received as',pur.no],['Amount',fmt(pur.total)],['Items',(pur.lines||[]).length+' line'+((pur.lines||[]).length===1?'':'s')],['Dated',date],['Still owed to them',fmt(Math.max(0,partyBal('S',supplierId)))]]);
   return pur;
 }
 /* ============ GOODS THAT CAME ON A DELIVERY NOTE ============
@@ -6990,6 +7033,7 @@ function receiveInvoiceOnly({supplierId,supInv,total,date=D(today),due=null,note
   post(date,'Purchase '+pur.no+' (by invoice total)',pur.no,
     [{ac:'1200',dr:pur.total},{ac:'2100',cr:pur.total,party:{type:'S',id:supplierId}}]);
   notify('stock',`${s.name} invoice ${pur.supInv} booked at ${fmt(pur.total)} — the goods are still to be entered`,'purchases');
+  ownerMailNow('ownerPay',`Supplier bill ${fmt(pur.total)} from ${s.name}`,[['Their invoice',pur.supInv],['Entered as',pur.no],['Amount',fmt(pur.total)],['Dated',date],['Due',due||''],['Note',pur.note]]);
   return pur;
 }
 /** The picture of the invoice, kept on the server with the other files, not in the books. */
@@ -7089,6 +7133,7 @@ function paySupplier({supplierId,date=D(today),lines,notes='',against=[],allowDa
   const picked=S.purchases.filter(p=>against.includes(p.no)&&p.paid<p.total);
   const rest=S.purchases.filter(p=>p.supplierId===supplierId&&p.paid<p.total&&!against.includes(p.no)).sort((a,b)=>a.date.localeCompare(b.date));
   for(const p of [...picked,...rest]){ const a=Math.min(rem,p.total-p.paid); p.paid+=a; rem-=a; if(rem<=0)break }
+  ownerMailNow('ownerPay',`Paid ${omS(supplierId)} ${fmt(total)}`,[['Voucher',pv.no],['Supplier',omS(supplierId)],['Amount',fmt(total)],['How',lines.map(l=>l.method==='CHEQUE'?`cheque ${l.no} on ${(B(l.bank)||{}).name||''}, dated ${l.date||date}`:String(l.method).toLowerCase()+' '+fmt(l.amount)).join(' + ')],['Against',against.join(', ')],['Still owed to them',fmt(Math.max(0,partyBal('S',supplierId)))],['Note',notes]]);
   return pv;
 }
 function receiveCustomer({customerId,amount,method,bank,ref,against=[],date=D(today),chq,quiet=false}){
@@ -7110,6 +7155,7 @@ function receiveCustomer({customerId,amount,method,bank,ref,against=[],date=D(to
  for(const s of [...chosen,...rest]){ const a=Math.min(rem,s.balance); s.balance=+(s.balance-a).toFixed(2); s.paid+=a; rem-=a; if(rem<=0)break }
   const c=C(customerId);
   notify('money',`${fmt(amount)} taken from ${c.name}${advance>0?' · '+fmt(advance)+' held as credit':''}`,'receipts');
+  ownerMailNow('ownerPay',`Payment ${fmt(amount)} from ${c.name}`,[['Receipt',rv.no],['Customer',c.name],['Amount',fmt(amount)],['How',String(method||'').toLowerCase()+(method==='CHEQUE'?` ${ref||''}, dated ${(chq&&chq.date)||date}`:'')],['Held as credit',advance>0?fmt(advance):''],['They still owe',fmt(Math.max(0,partyBal('C',c.id)))]]);
   if(CFG.msg.autoReceipt&&!quiet) sms(reach(c),tpl('paymentReceived',{amount:fmt(amount),receipt:rv.no,customer:c.name,outstanding:fmt(partyBal('C',c.id)),link:''}));
   return rv;
 }
@@ -7190,6 +7236,7 @@ function rcptEditNow(no,v,by){
   if(ch){ ch.amount=pv.amount; ch.party=C(pv.customerId).name; ch.customerId=pv.customerId; if(ch.recvDate===oldDate) ch.recvDate=pv.date }
   try{ logTrail('other',`Payment ${no} changed by ${by}: ${rcptSay(pv)}. It was: ${was}. Why: ${String(v.why).trim()}`,{ref:no,amount:pv.amount}) }catch(e){}
   notify('warn',`${by} changed payment ${no}: ${rcptSay(pv)} (it was ${was})`,'receipts');
+  ownerMailNow('ownerPay',`Payment ${no} changed`,[['Now',rcptSay(pv)],['It was',was],['Why',String(v.why).trim()],['Changed by',by]]);
 }
 function rcptCancelNow(no,why,by){
   const pv=rcptOf(no); if(!pv) throw new Error('That payment is no longer there');
@@ -7203,6 +7250,7 @@ function rcptCancelNow(no,why,by){
   S.payVoid=(S.payVoid||[]).concat([{...pv,cancelled:{by,at:apStamp(),why}}]).slice(-500);
   try{ logTrail('other',`Payment ${no} deleted by ${by}: ${was}. Why: ${why}`,{ref:no,amount:pv.amount}) }catch(e){}
   notify('warn',`${by} deleted payment ${no}: ${was}. ${why}`,'receipts');
+  ownerMailNow('ownerPay',`Payment ${no} deleted: ${fmt(pv.amount)}`,[['Was',was],['Why',why],['Deleted by',by]]);
 }
 /* the two buttons on a payment's row */
 function rcptActs(p){
@@ -7299,6 +7347,7 @@ function addExpense({cat,amount,method,bank,desc,date=D(today)}){
   if(!(amount>0)) throw new Error('An expense needs an amount above zero');
   const e={no:next('EXP'),date,cat,amount,method,bank,desc,voucher:next('VCH'),by:S.user.name}; S.expenses.push(e);
   post(date,'Expense '+e.no+' '+GL[cat],e.no,[{ac:cat,dr:amount},method==='CASH'?{ac:'1010',cr:amount}:{ac:B(bank).ac,cr:amount}]);
+  ownerMailNow('ownerExp',`Expense ${fmt(amount)}: ${GL[cat]||cat}`,[['Expense',e.no],['Category',GL[cat]||cat],['Amount',fmt(amount)],['Paid from',method==='CASH'?'Cash in the drawer':(B(bank)||{}).name||method],['For',desc],['Dated',date]]);
   return e;
 }
 /* ================== DAMAGED GOODS GOING BACK TO THE SUPPLIER ==================
@@ -8503,7 +8552,10 @@ function settings(){
     ${fld('shop.tags','What you sell','Shown on the till receipt and the customer page')}
     ${fld('shop.line1','Bill strapline, first line')}
     ${fld('shop.line2','Bill strapline, second line')}
-    ${fld('shop.owner','Owner mobile for the daily summary')}
+    <div class="card" style="margin-top:12px"><b>Owners</b>
+     <div class="muted">Up to two. Each gets the owner's texts (bills, payments, the day's summary, camera alarms, ratings, leave, staff not in) on their mobile, and the owner's emails (Settings → Messages → Email) at their address. Leave owner 2 empty if there is only one.</div>
+     <div class="grid3" style="margin-top:8px">${fld('shop.ownerName','Owner 1 name')}${fld('shop.owner','Owner 1 mobile','for texts')}${fld('shop.ownerMail','Owner 1 email','for the owner\'s emails')}</div>
+     <div class="grid3">${fld('shop.owner2Name','Owner 2 name')}${fld('shop.owner2','Owner 2 mobile','for texts')}${fld('shop.owner2Mail','Owner 2 email','for the owner\'s emails')}</div></div>
     <div class="card" style="margin-top:12px"><b>VAT and SSCL</b>
      <div class="grid3">${fld('shop.vat','VAT registration number','Put in only if the shop is VAT registered — bills then become TAX INVOICES and show the VAT')}${fld('tax.rate','VAT rate %','Shelf prices include it','number')}${fld('tax.ssclRate','SSCL rate %','On the turnover without VAT','number')}</div>
      ${fld('tax.sscl','SSCL','The shop pays SSCL — show it on the VAT & SSCL return','check')}
@@ -8844,7 +8896,7 @@ function settings(){
      ${fld('msg.fbOwner','','Text the owner each customer rating from an e-bill','check')}</div>
     <h2 style="margin-top:16px">Your own copy of every bill</h2>
     <div class="muted">What went out of the shop while you were not standing in it. It goes to the owner's
-      mobile in <b>Shop details</b> — ${CFG.shop.owner||'not set yet'}.</div>
+      mobile in <b>Shop details → Owners</b> — ${noteEsc(ownersSay())}.</div>
     <div class="grid2" style="margin-top:8px">
      <div class="f"><label>Tell me about</label>
       <select data-set="msg.ownerBills">${[['all','every bill'],['credit','credit bills only'],['cash','cash bills only'],['off','nothing']]
@@ -8869,7 +8921,17 @@ function settings(){
      ${fld('mail.autoInvoice','','Email each credit invoice as a PDF to a customer who has an email on their account','check')}
      ${fld('mail.autoVoucher','','Email receipt vouchers to customers, and payment vouchers to suppliers, as PDFs when a payment is recorded','check')}
      ${fld('mail.alsoTexts','','Email a customer everything the shop texts them — the bill link, payments, reminders, statements. A customer with no mobile (abroad) gets it by email alone','check')}</div>
-    <div class="muted">Any bill or voucher can also be emailed by hand — the <b>Email PDF</b> button on the bill and on the voucher.</div>`;
+    <div class="muted">Any bill or voucher can also be emailed by hand — the <b>Email PDF</b> button on the bill and on the voucher.</div>
+    <h2 id="msg-ownermail" style="margin-top:16px">The owner's email</h2>
+    <div class="muted" style="margin-bottom:8px">What happens in the shop, in the owner's inbox. Money that moves outside a sale is emailed the moment it happens; every invoice, with all the rest, comes in one email for the whole day. It goes through the mail server above.</div>
+    <div class="f"><label>Goes to</label><div>${ownerMails().length?noteEsc(ownerMails().join(' and ')):'<span class="rust">No owner email yet</span>'} <span class="muted">· the owners' emails are set in <a href="#" data-settab="shop">Shop details → Owners</a></span></div></div>
+    ${(()=>{ const mc=CFG.mail||{}, ck=(k,txt)=>`<label class="chk"><input type="checkbox" data-set="mail.${k}" ${mc[k]!==false?'checked':''}> ${txt}</label>`;
+      return `<div class="grid2" style="margin-top:6px">
+       <div class="f"><label>Straight away</label>${ck('ownerNow','Email the owner the moment it happens')}
+        <div style="padding-left:22px">${OWNER_MAIL_KINDS.map(([k,l])=>ck(k,l)).join('<br>')}</div></div>
+       <div class="f"><label>Once a day</label>${ck('ownerDay','One email with the whole day: every invoice, payments in and out, supplier bills, expenses, cash borrowed and lent, and anything changed or deleted')}
+        <div style="display:flex;gap:6px;align-items:center;margin-top:6px"><span class="muted">at</span><input type="time" data-set="mail.ownerAt" value="${noteEsc(mc.ownerAt||'21:00')}" style="max-width:130px"></div></div></div>
+      <div class="f"><label>Try it</label><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn tape" data-act="ownerDayNow">Send today's day email now</button></div><div class="muted" id="ownerDayOut">${ownerMails().length?'Goes to '+noteEsc(ownerMails().join(', ')):'Put an owner email in Shop details → Owners first.'}</div></div>` })()}`;
 
   if(setTab==='mx'&&mxMay()) body=mxBody();
   if(setTab==='privacy'&&S.user&&(S.user.role==='Super Admin'||S.user.role==='Owner'||S.user.role==='Admin')){ const p=CFG.privacy||{};
@@ -16908,7 +16970,7 @@ function camExtras(){
    <div class="card"><h2 style="margin-top:0">Alarms</h2>
     <div class="muted" style="margin-bottom:8px">What the recorder raises — movement, a line crossed, a camera covered, a disk fault — shows in the bell and the Action centre. Movement while the shop is open is customers, so it is only told when the shop is shut.</div>
     <label class="chk"><input type="checkbox" data-camcfg="alerts" ${c.alerts!==false?'checked':''}> Show the recorder's alarms here</label>
-    <label class="chk"><input type="checkbox" data-camcfg="smsOwner" ${c.smsOwner===true?'checked':''}> Text the owner (${noteEsc(CFG.shop.owner||'no number set')}) when an alarm goes off while the shop is shut</label>
+    <label class="chk"><input type="checkbox" data-camcfg="smsOwner" ${c.smsOwner===true?'checked':''}> Text the owner (${noteEsc(ownersSay())}) when an alarm goes off while the shop is shut</label>
     <div class="grid2" style="margin-top:8px"><div class="f"><label>The shop opens</label><input type="time" data-camcfg="open" value="${noteEsc(c.open||'07:30')}"></div>
      <div class="f"><label>and shuts</label><input type="time" data-camcfg="close" value="${noteEsc(c.close||'19:30')}"></div></div>
     <h3 style="margin:12px 0 6px;font-size:14px">Lately</h3>
@@ -17584,7 +17646,7 @@ function ctrCloseSheet(){
           <input id="deWhy" maxlength="160" value="${noteEsc(deDraft.why||'')}" placeholder="e.g. gave change from the wrong note about 4 o'clock"></div>`:''}
         <input id="deNote" maxlength="160" value="${noteEsc(deDraft.note||'')}" placeholder="Anything worth remembering about today — optional">
         <div class="ctr-foot"><button class="btn ghost" data-cstep="3">← Back</button>
-          <span class="muted">${(CFG.msg||{}).autoSummary===false||!CFG.shop.owner?'':'The owner gets the day\'s figures by text.'}</span>
+          <span class="muted">${(CFG.msg||{}).autoSummary===false||!ownerPhones().length?'':'The owner gets the day\'s figures by text.'}</span>
           <button class="btn tape ctr-go" id="ctrCloseGo" ${saved?'':'disabled'}>Close the day</button></div></div>`;
     }
     m.querySelector('#ctrClose').innerHTML=head+body;
@@ -17751,6 +17813,7 @@ function circleMove({pid,dir,amount,method='CASH',bank,why,date=D(today)}){
   je.method=method;
   try{ logTrail('circle',`${desc} — ${money2(amount)}${method==='BANK'?' through '+(B(bank)||{}).name:' in cash'}${je.why?' · '+je.why:''}`,
     {amount,ref:p.name}) }catch(e){}
+  ownerMailNow('ownerCircle',`${desc}: ${fmt(amount)}`,[['Who',p.name+(p.phone?' · '+p.phone:'')],['Amount',fmt(amount)],[dir==='out'?'Out of':'Into',method==='BANK'?(B(bank)||{}).name:'The drawer'],['What for',je.why],['Dated',date],['Where it stands now',after>0.005?`The shop owes ${p.name} ${fmt(after)}`:after<-0.005?`${p.name} owes the shop ${fmt(-after)}`:'Square']]);
   return je;
 }
 
@@ -18030,15 +18093,16 @@ function closeSummaryVars(day,rec){
   return {date:day,bills:String(sold.length),sales:money2(total),cash:money2(cash),credit:money2(credit),profit:money2(profit),collected:money2(collected),expenses:money2(expenses),drawer,outstanding:money2(owe),unusual};
 }
 function deTellOwner(rec){
-  const m=CFG.msg||{}, to=String(CFG.shop.owner||'').trim(), day=rec&&rec.date||D(today);
-  if(m.autoSummary===false||!to) return;
+  const m=CFG.msg||{}, to=ownerPhones(), day=rec&&rec.date||D(today);   // both owners (8 Dec 2026)
+  if(m.autoSummary===false||!to.length) return;
   S.summarySent=S.summarySent||{};
   if(S.summarySent[day]) return;                          // the server sent it already, at the shop's time
   // the books here may not have caught up with the server yet: ask it straight (no answer — no internet — and it goes from here)
   const go=()=>{ if(S.summarySent[day]) return; try{
     const body=tpl('closingSummary',closeSummaryVars(day,rec));
     const by=Object.entries(rec.paidBy||{}).filter(([k])=>k!=='Expenses').map(([k,v])=>`${k}: ${money2(v)}`);
-    sms(to.split(/[,;\s]+/)[0],body+(rec.paidOut?`\n${by.join('\n')}${by.length?'\n':''}All money paid out: ${money2(rec.paidOut)}`:''),'owner');
+    const text=body+(rec.paidOut?`\n${by.join('\n')}${by.length?'\n':''}All money paid out: ${money2(rec.paidOut)}`:'');
+    to.forEach(o=>sms(o,text,'owner'));
     S.summarySent[day]='till'; persist(true);
   }catch(e){ /* the day is closed whether or not the text got out */ } };
   return fetch('/api/dues/summary/'+day,{headers:{'Authorization':'Bearer '+(window.regalBridge?regalBridge.token():'')}}).then(r=>r.ok?r.json():{}).catch(()=>({}))
@@ -18610,9 +18674,9 @@ function deCloseSection(d,loc){
     <input id="deNote" placeholder="Anything worth remembering about today — optional" maxlength="160"
       value="${String(deDraft.note||'').replace(/"/g,'&quot;')}">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap">
-     <div class="muted">${(CFG.msg||{}).autoSummary===false||!CFG.shop.owner
+     <div class="muted">${(CFG.msg||{}).autoSummary===false||!ownerPhones().length
         ? 'The owner summary is switched off.'
-        : `The owner gets the day's figures on ${maskP(String(CFG.shop.owner))} when this is saved.`}</div>
+        : `The owner gets the day's figures on ${ownerPhones().map(p=>maskP(p)).join(' and ')} when this is saved.`}</div>
      <button class="btn tape" data-act="deClose" ${st.blocking.length?'disabled':''}>Close ${d}</button></div>
    </div>`;
 }
@@ -24362,6 +24426,7 @@ function editPurchaseModal(no){
     pur.edits=(pur.edits||[]).concat([{at:D(today),by:S.user.name,why,from:oldTotal,to:newTotal,...(what.length?{what:what.join(', ')}:{})}]);
     try{ logTrail('other',`Supplier bill ${pur.no} (${pur.supInv||''}) changed by ${S.user.name}: ${[Math.abs(newTotal-oldTotal)>0.005?`total ${fmt(oldTotal)} to ${fmt(newTotal)}`:'',...what].filter(Boolean).join(', ')||'items'}. Why: ${why}`,{ref:pur.no,amount:newTotal}) }catch(e){}
     notify('warn',`${S.user.name} changed ${sp.name.split(/[–(]/)[0].trim()}'s bill ${pur.supInv}`,'suppliers');
+    ownerMailNow('ownerPay',`Supplier bill ${pur.supInv} changed`,[['Supplier',omS(pur.supplierId)],['Total',Math.abs(newTotal-oldTotal)>0.005?`${fmt(oldTotal)} to ${fmt(newTotal)}`:fmt(newTotal)],['Also changed',what.join(', ')],['Why',why]]);
     m.remove(); persist(true); render();
     toast(Math.abs(newTotal-oldTotal)>0.005?`${pur.supInv} changed · ${fmt(oldTotal)} to ${fmt(newTotal)}`:`${pur.supInv} changed`);
     }catch(e){ toast(e.message) }
@@ -26565,9 +26630,9 @@ function lvTell(l,ok,note){
   if(ph){ try{ sms(ph,txt,'staff') }catch(e){} }
   else setTimeout(()=>toast(`No mobile for ${l.who} — they were not texted. Add it on their employee card (People → Attendance & pay).`,'warn'),300);
   notify('people',`${l.who}'s leave ${when} ${ok?'approved':'turned down'} by ${S.user.name}`,'leave',{forApprovers:true});
-  if(LVC().tellOwner&&CFG.shop.owner){
+  if(LVC().tellOwner&&ownerPhones().length){
     const own=`Leave ${ok?'approved':'turned down'}.\nName: ${l.who} (${lvGroupName(lvGroup(l.who)).toLowerCase()})\nDates: ${when}\nDays: ${days}\nType: ${type}\n${ok?'Approved':'Turned down'} by: ${S.user.name}${!ok&&note?`\nReason: ${note}`:''}`;
-    String(CFG.shop.owner).split(/[,;]+/).map(x=>x.trim()).filter(x=>x&&x.replace(/\D/g,'')!==String(ph||'').replace(/\D/g,'')).forEach(p=>{ try{ sms(p,own) }catch(e){} }) }
+    ownerPhones().filter(x=>x.slice(-9)!==String(ph||'').replace(/\D/g,'').slice(-9)).forEach(p=>{ try{ sms(p,own) }catch(e){} }) }
 }
 /* who may ask for leave in somebody else's name: an approver, or whoever keeps the staff's pay (Accounts) */
 const lvForOthers=()=>canApprove()||can('payroll');
@@ -26702,7 +26767,7 @@ function leaveSettings(){
      <div class="f"><label>The owner or an admin may approve up to</label>${num('dayApprove')}<div class="muted">people off on one day</div></div>
      <div class="f"><label>Directors and employees counted</label>${sel('sepGroups',[['true','Separately'],['false','Together']])}</div></div></div>
    <div class="card"><h2 style="margin-top:0">Messages</h2>
-    <label class="chk"><input type="checkbox" data-lvset="tellOwner" ${c.tellOwner?'checked':''}> Text the owner (${escM(CFG.shop.owner||'no number in Shop details')}) when leave is approved or turned down — the person always hears</label>
+    <label class="chk"><input type="checkbox" data-lvset="tellOwner" ${c.tellOwner?'checked':''}> Text the owner (${escM(ownersSay())}) when leave is approved or turned down — the person always hears</label>
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px"><label class="chk" style="margin:0"><input type="checkbox" data-lvset="remind" ${c.remind?'checked':''}> On the last day of leave, remind them they are back the next working day, from</label>
      <input type="time" data-lvset="remindAt" value="${escM(c.remindAt||'17:00')}" style="width:auto"></div></div>
    <div class="card"><h2 style="margin-top:0">Directors and employees</h2>
@@ -27099,10 +27164,10 @@ function feedbackPage(){
     .filter(x=>!q||[x.who,x.no,x.note,x.by,(x.tags||[]).join(' ')].some(v=>String(v||'').toLowerCase().includes(q)));
   const stars=(s,big)=>`<span class="fb-st s${Math.round(s)} ${big?'big':''}">${'★'.repeat(Math.round(s))}<i>${'★'.repeat(5-Math.round(s))}</i></span>`;
   const chip=(k,l,c)=>`<button class="${fbShow===k?'on':''}" data-act="fbShow" data-k="${k}">${l}${c!=null?` <b>${c}</b>`:''}</button>`;
-  const unseen=all.filter(x=>!x.seen&&!x.done).length, texted=(CFG.msg||{}).fbOwner!==false&&CFG.shop.owner;
+  const unseen=all.filter(x=>!x.seen&&!x.done).length, texted=(CFG.msg||{}).fbOwner!==false&&ownerPhones().length;
   return `<h1>Customer feedback <span class="muted" style="font-size:13px;font-weight:400">what customers said from the link on their e-bill</span></h1>
    <div class="fb-note-bar">${unseen?`<span class="tag warn">${unseen} new — waiting in the Action centre</span> <button class="btn ghost sm" data-act="fbSeenAll">Mark all seen</button>`:'<span class="tag ok">Nothing new</span>'}
-    <span class="muted">${texted?`Each new rating is texted to the owner (${noteEsc(String(CFG.shop.owner).split(/[,;\s]+/)[0])}).`:'The owner is not texted new ratings — switch it on in Settings → Messages.'}</span></div>
+    <span class="muted">${texted?`Each new rating is texted to the owner (${noteEsc(ownersSay())}).`:'The owner is not texted new ratings — switch it on in Settings → Messages.'}</span></div>
    <div class="fb-top">
     <div class="card fb-avg"><small>Average rating</small><b>${n?avg.toFixed(1):'—'}</b>${stars(avg,true)}<span class="muted">${n} rating${n===1?'':'s'} · ${thisMonth.length} this month</span></div>
     <div class="card fb-dist">${dist.map(([s,c])=>`<div class="fb-row"><span>${s} ★</span><i><em class="s${s}" style="width:${n?c/n*100:0}%"></em></i><b>${c}</b></div>`).join('')}</div>
@@ -28637,10 +28702,10 @@ function payTexts(rvs,{customer=true,force=false}={}){
   if(customer&&(force||CFG.msg.autoReceipt)&&reach(c)){ let body=tpl('paymentReceived',{amount:fmt(amount),receipt,customer:c.name,outstanding:owes,link});
     if(link&&!body.includes(link)){ body+='\nSee your slip: '+link; if(tpl.last) tpl.last.body=body }   // sms() knows a template by its words
     sms(reach(c),body); out.customer=reach(c) }
-  const own=String((CFG.shop&&CFG.shop.owner)||'').split(/[,;\s]+/)[0].replace(/\D/g,'');
-  const same=c.phone&&String(c.phone).replace(/\D/g,'').slice(-9)===own.slice(-9);
-  if(own&&CFG.msg.ownerPays!==false&&!same&&amount>=(+CFG.msg.ownerPayMin||0)){
-    try{ sms(own,tpl('ownerPay',{amount:fmt(amount),receipt,customer:c.name,how,by:rvs[0].takenBy||rvs[0].by||S.user.name,outstanding:owes}),'owner'); out.owner=own }catch(e){} }
+  // both owners, except one who is the customer paying (8 Dec 2026)
+  const cp=c.phone?String(c.phone).replace(/\D/g,'').slice(-9):'', owns=ownerPhones().filter(o=>!cp||o.slice(-9)!==cp);
+  if(owns.length&&CFG.msg.ownerPays!==false&&amount>=(+CFG.msg.ownerPayMin||0)){
+    try{ const body=tpl('ownerPay',{amount:fmt(amount),receipt,customer:c.name,how,by:rvs[0].takenBy||rvs[0].by||S.user.name,outstanding:owes}); owns.forEach(o=>sms(o,body,'owner')); out.owner=owns.join(', ') }catch(e){} }
   return out;
 }
 /* ==================== AFTER A CUSTOMER PAYMENT: WHICH SLIP (5 Dec 2026, the owner asked) ====================
@@ -34233,6 +34298,7 @@ function pettyExpenseModal(id){
     if(amount>pettyLeft(p)+0.005) return toast(`Only ${fmt(pettyLeft(p))} is left with ${p.who} — top it up first`);
     const e={no:next('EXP'),date:D(today),cat,amount,method:'PETTY',petty:p.no,desc:`${desc} — petty cash, ${p.who}`,voucher:next('VCH'),by:S.user.name};
     S.expenses.push(e);
+    ownerMailNow('ownerExp',`Expense ${fmt(amount)} from petty cash: ${GL[cat]||cat}`,[['Expense',e.no],['Category',GL[cat]||cat],['Amount',fmt(amount)],['Paid from','Petty cash with '+p.who],['For',desc]]);
     post(D(today),'Expense '+e.no+' '+GL[cat]+' (petty cash, '+p.who+')',e.no,[{ac:cat,dr:amount},{ac:'1015',cr:amount}]);
     p.spent.push({id:e.no,cat,amount,desc,date:D(today),at:apStamp(),by:S.user.name});
     m.remove(); persist(true); render(); toast(`${fmt(amount)} put in — ${fmt(pettyLeft(p))} left with ${p.who}`,'ok');
@@ -35518,7 +35584,7 @@ function cbWriteModal(bankId,no){
     const was=cbWritten().m.get(bid+'|'+(+raw)); if(was&&was.status!=='CANCELLED') return toast(`Cheque ${no} on ${b.name} was already written`);
     if(bk&&(bk.marks||{})[no]) return toast(`Cheque ${no} is marked ${CB_MARK[bk.marks[no].state][0].toLowerCase()} — undo that first`);
     const ch={dir:'ISSUED',no,bankId:bid,bank:b.name,date,payee,amount,status:'ISSUED',party:payee,drAc:ac,purpose:(CB_FOR().find(x=>x[0]===ac)||[])[1],note,by:S.user.name,written:D(today)};
-    if(ac.startsWith('6')){ const e={no:next('EXP'),date,cat:ac,amount,method:'CHEQUE',bank:bid,chq:no,desc:`${note||GL[ac]} — cheque ${no} to ${payee}`,voucher:next('VCH'),by:S.user.name}; S.expenses.push(e); ch.ref=e.no }
+    if(ac.startsWith('6')){ const e={no:next('EXP'),date,cat:ac,amount,method:'CHEQUE',bank:bid,chq:no,desc:`${note||GL[ac]} — cheque ${no} to ${payee}`,voucher:next('VCH'),by:S.user.name}; S.expenses.push(e); ch.ref=e.no; ownerMailNow('ownerExp',`Expense ${fmt(amount)} by cheque: ${GL[ac]||ac}`,[['Expense',e.no],['Category',GL[ac]||ac],['Amount',fmt(amount)],['Paid by',`Cheque ${no} on ${b.name}, dated ${date}`],['To',payee],['For',note||'']]) }
     else ch.ref='CHQ '+no;
     post(date,`Cheque ${no} to ${payee}${note?' — '+note:''}`,no,[{ac,dr:amount},{ac:'2110',cr:amount}]);
     S.cheques.push(ch); if(+no>=(+b.nextChq||0)) b.nextChq=+no+1;
@@ -36063,6 +36129,7 @@ function expApplyEdit(no,v,by){
   Object.assign(e,{date:v.date,cat:v.cat,amount:amt,method:v.method,bank,desc:v.desc||GL[v.cat]});
   j.date=v.date; j.desc='Expense '+e.no+' '+GL[v.cat]; j.lines=[{ac:v.cat,dr:amt,cr:0,party:null},{ac:v.method==='CASH'?'1010':B(bank).ac,dr:0,cr:amt,party:null}];
   try{ logTrail('other',`Expense ${no} changed by ${by}: ${money2(amt)}, ${v.date}, ${GL[v.cat]}, ${v.method}, ${e.desc}. It was: ${was}`,{ref:no,amount:amt}) }catch(x){}
+  ownerMailNow('ownerExp',`Expense ${no} changed`,[['Now',`${money2(amt)}, ${v.date}, ${GL[v.cat]}, ${v.method}, ${e.desc}`],['It was',was],['Changed by',by]]);
 }
 function expApplyDel(no,by){
   const e=S.expenses.find(x=>x.no===no); if(!e) throw new Error('That expense is no longer there');
@@ -36070,6 +36137,7 @@ function expApplyDel(no,by){
   S.journal.splice(S.journal.indexOf(expJe(e)),1); S.expenses=S.expenses.filter(x=>x!==e);
   S.gone=(S.gone||[]).concat([{k:'expense',no,at:apStamp(),by}]).slice(-300);   // deleted on purpose: the server does not put it back (keepDocs)
   try{ logTrail('other',`Expense ${no} deleted by ${by}: ${money2(e.amount)}, ${e.date}, ${GL[e.cat]}, ${e.method}, ${e.desc}`,{ref:no,amount:e.amount}) }catch(x){}
+  ownerMailNow('ownerExp',`Expense ${no} deleted: ${fmt(e.amount)}`,[['Was',`${money2(e.amount)}, ${e.date}, ${GL[e.cat]}, ${e.method}, ${e.desc}`],['Deleted by',by]]);
 }
 function expDelete(no){
   const e=S.expenses.find(x=>x.no===no); if(!e) return toast('That expense is no longer there','warn');
@@ -38464,6 +38532,12 @@ document.addEventListener('click',e=>{
       fetch('/api/files/'+f.id,{method:'DELETE',headers:{'Authorization':'Bearer '+regalBridge.token()}}).catch(()=>{}); t.files=t.files.filter(x=>x!==f); render() },
     tdToBill:()=>{ const t=S.tenders.find(x=>x.id===a.dataset.id); const known=t.lines.filter(l=>l.pid&&P(l.pid)); if(!known.length) return toast('None of these lines are products on the system — add them under Products first');
       S.pos={lines:known.map(l=>({pid:l.pid,qty:+l.qty||1,price:+l.price||P(l.pid).retail,disc:0})),customer:null,billDisc:0,sel:-1,entry:null,lastBill:S.pos.lastBill}; tdEvent(t,'Items loaded into the till'); go('pos'); toast(`${known.length} line${known.length===1?'':'s'} loaded at the quoted prices${known.length<t.lines.length?` — ${t.lines.length-known.length} not on the system were left out`:''}`) },
+    ownerDayNow:()=>{ const out=$('#ownerDayOut'); if(!ownerMails().length){ out.textContent='Put an owner email in Shop details → Owners first.'; return }
+      if(!(window.regalBridge&&regalBridge.token())){ out.textContent='This till is not connected to the shop server.'; return }
+      out.textContent='Sending…'; persist(true);
+      setTimeout(()=>fetch('/api/files/mail/owner-day',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+regalBridge.token()},body:JSON.stringify({day:D(today)})})
+        .then(async r=>{ const j=await r.json().catch(()=>({})); out.textContent=r.ok?'✓ '+(j.status||'Sent'):(j.error||'It did not go ('+r.status+')'); toast(r.ok?'Day email sent':(j.error||'It did not go'),r.ok?'ok':'warn') })
+        .catch(e=>{ out.textContent='It did not go: '+(e.message||'no connection') }),1500) },
     mailTest:()=>{ const out=$('#mailTestOut'); out.textContent='Sending…'; fetch('/api/files/mail/test',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+regalBridge.token()},body:JSON.stringify({to:($('#mailTestTo')||{}).value||''})}).then(r=>r.json()).then(j=>{ out.textContent=(j.ok?'✓ ':'')+(j.status||j.error||''); toast(j.ok?'Test email sent':(j.status||j.error)) }).catch(e=>{ out.textContent='Failed — '+e.message }) },
     wpView:()=>{ wpView=a.dataset.v; render() },
     wpMore:()=>{ wpLimit+=96; const keep=$('#main').scrollTop; render(); $('#main').scrollTop=keep },
@@ -38990,7 +39064,7 @@ document.addEventListener('click',e=>{
     waInboxRefresh:()=>{ loadWaInbox(true); toast('Checking WhatsApp…') },
     waInboxRead:()=>{ fetch('/api/wa/inbox/read',{method:'POST',headers:{Authorization:'Bearer '+regalBridge.token()}}).then(()=>{ waInbox.unread=0; waInbox.rows.forEach(r=>r.read_at=r.read_at||1); render() }) },
     waReply:()=>{ const to=a.dataset.to; const body=prompt('Reply on WhatsApp to '+to+(a.dataset.name?' ('+a.dataset.name+')':'')); if(body&&body.trim()) { wa(to.replace(/^94/,'0'),body.trim()); render() } },
-    tplTest:()=>{sms(CFG.shop.owner,tplPreview(a.dataset.k).replace(/<\/?i>/g,''),TPL_AUD[a.dataset.k]||'customer'); render(); toast('Test message queued to '+CFG.shop.owner)},
+    tplTest:()=>{const o=ownerPhones()[0]; if(!o) return toast('Put an owner mobile in Settings → Shop details → Owners first'); sms(o,tplPreview(a.dataset.k).replace(/<\/?i>/g,''),TPL_AUD[a.dataset.k]||'customer'); render(); toast('Test message queued to '+o)},
     billEdit:()=>billToTill(a.dataset.no), billCancel:()=>billCancelAsk(a.dataset.no),
     billTill:()=>billToTill(a.dataset.no),
     billAmend:()=>{closeModals();editSaleModal(a.dataset.no)},

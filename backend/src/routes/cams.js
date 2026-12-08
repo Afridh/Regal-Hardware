@@ -29,6 +29,7 @@ import { query } from '../db.js';
 import { HttpError, asyncHandler } from '../lib/errors.js';
 import { regalAuth, sendViaProvider } from './regal.js';
 import { saveBuffer, ensure as ensureFiles, fileUrl } from './files.js';
+import { ownerPhonesOfShop } from '../lib/owners.js';
 
 const r = Router();
 const WANT_MS = 15000;          // a viewer's ask holds this long; the page asks again well inside it
@@ -156,10 +157,10 @@ r.post('/event', asyncHandler(async (req, res) => {
   const cfg = await camCfg();
   const after = shut(cfg);
   const serious = !['VMD'].includes(kind) || after;        // movement in opening hours is just customers
-  if (serious && cfg.smsOwner === true && (after || kind !== 'VMD') && Date.now() - lastText > 10 * 60 * 1000 && cfg._shop.owner && cfg._msg.apiUrl && cfg._msg.apiKey) {
+  if (serious && cfg.smsOwner === true && (after || kind !== 'VMD') && Date.now() - lastText > 10 * 60 * 1000 && ownerPhonesOfShop(cfg._shop).length && cfg._msg.apiUrl && cfg._msg.apiKey) {
     lastText = Date.now();
     const name = (cfg.names || {})[ch] || (ch ? 'camera ' + ch : 'the recorder');
-    sendViaProvider(cfg._msg, String(cfg._shop.owner).split(/[,;\s]+/)[0],
+    for (const to of ownerPhonesOfShop(cfg._shop)) sendViaProvider(cfg._msg, to,   // both owners (8 Dec 2026)
       `Dear Owner,\nCamera alert${after ? ' (the shop is shut)' : ''}.\nWhat: ${text}\nWhere: ${name}\nTime: ${new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: process.env.SHOP_TZ || 'Asia/Colombo' })}\nOpen the till's Cameras page to look.`)
       .catch(e => console.error('camera alert text failed', e.message));
   }

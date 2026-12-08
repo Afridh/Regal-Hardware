@@ -6,6 +6,7 @@
 // Only for today, so correcting an old day sends nothing. Each can be switched off in Settings →
 // Attendance (CFG.msg.staffIn / staffOut / staffBreakLate), and nothing goes when sending is off.
 import { letter } from './letter.js';
+import { ownerPhones } from './owners.js';
 import { leaveCfg, poyaOff, group as leaveGroup } from './leaveRules.js';
 
 const toMin = (t) => { const [h, m] = String(t || '0:0').split(':').map(Number); return (h || 0) * 60 + (m || 0); };
@@ -126,7 +127,7 @@ export function lateTexts(data, nowMs = Date.now()) {
   if (msg.ownerLate !== false) {
     const body = `Not in by ${nowT}: ${late.map(e => e.name).join(', ')}.${off.length ? ` On leave today: ${off.map(e => e.name).join(', ')}.` : ''}`;
     const seen = new Set();
-    for (const raw of String((CFG.shop || {}).owner || '').split(/[,;\s]+/)) {
+    for (const raw of ownerPhones(CFG)) {   // both owners (8 Dec 2026)
       let d = raw.replace(/\D/g, ''); if (d.startsWith('94') && d.length === 11) d = '0' + d.slice(2);
       if (!/^07\d{8}$/.test(d) || seen.has(d)) continue;
       seen.add(d); owner.push({ to: d, date, name: 'the owner', body: letter(CFG, 'owner', body) });
