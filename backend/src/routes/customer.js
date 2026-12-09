@@ -10,7 +10,7 @@ import { query } from '../db.js';
 import { HttpError, asyncHandler } from '../lib/errors.js';
 import { sendViaProvider, regalAuth, mayRevealCode } from './regal.js';
 import { letter } from '../lib/letter.js';
-import { ownerPhones, mailOwners } from '../lib/owners.js';
+import { ownerTextPhones as ownerPhones, mailOwners } from '../lib/owners.js';
 import { guardCode, guardPassword, sendingCode } from '../lib/tries.js';
 import { ensureLogins, inviteMany, startersFor, suggestUser, addLogin, setLogin, removeLogin, listLogins, findLogin, cleanUser, loginLine,
          askForLogin, myRequests, waitingRequests, waitingCount, acceptRequest, rejectRequest } from '../services/portalLogins.js';

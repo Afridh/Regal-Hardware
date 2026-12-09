@@ -9,7 +9,7 @@
 import { query } from '../db.js';
 import { letter } from '../lib/letter.js';
 import { readBooks } from './dues.js';
-import { ownerPhones, ownerMails, mailOwners } from '../lib/owners.js';
+import { ownerTextPhones, ownerMails, mailOwners } from '../lib/owners.js';
 
 const TZ = 'Asia/Colombo';
 export const SUM_TPL = "Today's summary ({date}):\nBills: {bills}\nSales: {sales}\nCash: {cash} · Credit: {credit}\nProfit: {profit}\nCollected from customers: {collected}\nExpenses: {expenses}\nDrawer: {drawer}\nCustomers owe: {outstanding}\n{unusual}";
@@ -58,7 +58,7 @@ export async function summaryTick(send, booksEdit) {
   const data = await readBooks(); if (!data) return;
   const CFG = data.CFG || {}, S = data.S || {};
   if ((CFG.msg || {}).autoSummary === false) return;
-  const to = ownerPhones(CFG);   // both owners (8 Dec 2026), by text and by email
+  const to = ownerTextPhones(CFG);   // both owners (8 Dec 2026): by email where they have one, by text where not
   if (!to.length && !ownerMails(CFG).length) return;
   const day = todayHere(), at = String((CFG.bill || {}).summaryTime || '19:30');
   if (hhmm() < at || (S.summarySent || {})[day]) return;

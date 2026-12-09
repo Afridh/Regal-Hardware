@@ -6,7 +6,7 @@
 // Only for today, so correcting an old day sends nothing. Each can be switched off in Settings →
 // Attendance (CFG.msg.staffIn / staffOut / staffBreakLate), and nothing goes when sending is off.
 import { letter } from './letter.js';
-import { ownerPhones } from './owners.js';
+import { ownerTextPhones } from './owners.js';
 import { leaveCfg, poyaOff, group as leaveGroup } from './leaveRules.js';
 
 const toMin = (t) => { const [h, m] = String(t || '0:0').split(':').map(Number); return (h || 0) * 60 + (m || 0); };
@@ -119,6 +119,7 @@ export function lateTexts(data, nowMs = Date.now()) {
   }
   if (!late.length) return none;
   const opened = nice(set.startTime || '08:00'), nowT = nice(`${p[0]}:${p[1]}`), people = [], owner = [];
+  let ownerBody = '';
   if (msg.staffLate !== false) for (const e of late) {
     const to = phoneOf(S, e); if (!to) continue;
     people.push({ to, empId: String(e.id), date, name: e.name,
@@ -127,13 +128,14 @@ export function lateTexts(data, nowMs = Date.now()) {
   if (msg.ownerLate !== false) {
     const body = `Not in by ${nowT}: ${late.map(e => e.name).join(', ')}.${off.length ? ` On leave today: ${off.map(e => e.name).join(', ')}.` : ''}`;
     const seen = new Set();
-    for (const raw of ownerPhones(CFG)) {   // both owners (8 Dec 2026)
+    ownerBody = letter(CFG, 'owner', body);   // the email carries it to an owner who has one (routes/regal.js)
+    for (const raw of ownerTextPhones(CFG)) {   // both owners (8 Dec 2026); one with an email gets the email
       let d = raw.replace(/\D/g, ''); if (d.startsWith('94') && d.length === 11) d = '0' + d.slice(2);
       if (!/^07\d{8}$/.test(d) || seen.has(d)) continue;
       seen.add(d); owner.push({ to: d, date, name: 'the owner', body: letter(CFG, 'owner', body) });
     }
   }
-  return { date, people, owner };
+  return { date, people, owner, ownerBody };
 }
 
 /** Send them, one after another, without holding up the punch. */

@@ -12,7 +12,7 @@ import { toMySQL, statements, ddl, ALREADY_THERE } from './translate.js';
    TINYINT(1) (1/0, and the code asks === false), and MariaDB keeps JSON as text. Both are put back the
    way pg had them. Which columns are JSON is read from the schema the database was made from. */
 const JSON_COLS = (() => {
-  const set = new Set(['books.data', 'books_history.data', 'shop_orders.data', 'sup_inbox.data', 'cust_inbox.data', 'print_helper.printers']);
+  const set = new Set(['books.data', 'books_history.data', 'shop_orders.data', 'shop_quote_reqs.data', 'sup_inbox.data', 'cust_inbox.data', 'print_helper.printers']);
   try {
     const file = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../db/schema.mysql.sql');
     let table = '';

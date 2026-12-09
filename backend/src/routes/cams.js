@@ -29,7 +29,7 @@ import { query } from '../db.js';
 import { HttpError, asyncHandler } from '../lib/errors.js';
 import { regalAuth, sendViaProvider } from './regal.js';
 import { saveBuffer, ensure as ensureFiles, fileUrl } from './files.js';
-import { ownerPhonesOfShop, ownerMails, mailOwners } from '../lib/owners.js';
+import { ownerTextPhones, ownerMails, mailOwners } from '../lib/owners.js';
 
 const r = Router();
 const WANT_MS = 15000;          // a viewer's ask holds this long; the page asks again well inside it
@@ -157,12 +157,13 @@ r.post('/event', asyncHandler(async (req, res) => {
   const cfg = await camCfg();
   const after = shut(cfg);
   const serious = !['VMD'].includes(kind) || after;        // movement in opening hours is just customers
-  const textOn = ownerPhonesOfShop(cfg._shop).length && cfg._msg.apiUrl && cfg._msg.apiKey, mailOn = ownerMails(cfg._cfg).length;
+  const textTo = ownerTextPhones(cfg._cfg);   // an owner with an email gets the email instead (lib/owners.js)
+  const textOn = textTo.length && cfg._msg.apiUrl && cfg._msg.apiKey, mailOn = ownerMails(cfg._cfg).length;
   if (serious && cfg.smsOwner === true && (after || kind !== 'VMD') && Date.now() - lastText > 10 * 60 * 1000 && (textOn || mailOn)) {
     lastText = Date.now();
     const name = (cfg.names || {})[ch] || (ch ? 'camera ' + ch : 'the recorder');
     const body = `Dear Owner,\nCamera alert${after ? ' (the shop is shut)' : ''}.\nWhat: ${text}\nWhere: ${name}\nTime: ${new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: process.env.SHOP_TZ || 'Asia/Colombo' })}\nOpen the till's Cameras page to look.`;
-    if (textOn) for (const to of ownerPhonesOfShop(cfg._shop)) sendViaProvider(cfg._msg, to, body)   // both owners (8 Dec 2026)
+    if (textOn) for (const to of textTo) sendViaProvider(cfg._msg, to, body)   // both owners (8 Dec 2026)
       .catch(e => console.error('camera alert text failed', e.message));
     mailOwners(cfg._cfg, body);   // and by email, the same words
   }

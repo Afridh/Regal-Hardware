@@ -6316,15 +6316,50 @@ const ownersSay=()=>{ const p=ownerPhones(); return p.length?p.join(' and '):'no
    the same words to each owner's email, shown on the Messages page like the texts. `except` is the last 9 digits of
    a number not to text (an owner who is the customer on the bill). The email copy is switched off with
    Settings → Messages → Email → "Email the owners every text they get" (CFG.mail.ownerTexts). */
+/* 8 Dec 2026, the owner: "if a mail address is added then to the mail, if not to the phone". How each owner is
+   reached (Settings → Messages → "How the owners get their messages", CFG.msg.ownerVia):
+     either — an owner with an email gets the email, an owner without one gets the text (the default);
+     both   — every owner mobile is texted and every owner email is mailed;
+     text   — texts only.
+   An owner with an email is still texted while this till cannot email (the mail server not filled in, or the till
+   not connected), so a message is never sent nowhere. Keep in step with backend/src/lib/owners.js. */
+function ownerVia(){
+  const v=(CFG.msg||{}).ownerVia;
+  if(v==='either'||v==='both'||v==='text') return v;
+  return (CFG.mail||{}).ownerTexts===false?'text':'either';
+}
+const ownerMailCan=()=>!!(!window.isDemo&&!window.privacyOn&&(CFG.mail||{}).host&&window.regalBridge&&regalBridge.online());
+function ownerTextPhones(){
+  const all=ownerPhones(), sh=CFG.shop||{};
+  if(ownerVia()!=='either'||!ownerMailCan()) return all;
+  const skip=new Set(), d9=v=>String(v||'').split(/[,;/]+/).map(x=>x.replace(/\D/g,'').slice(-9)).filter(x=>x.length===9);
+  [[sh.owner,sh.ownerMail],[sh.owner2,sh.owner2Mail]].forEach(([p,m])=>{ if(isEmail(String(m||'').trim())) d9(p).forEach(x=>skip.add(x)) });
+  return all.filter(o=>!skip.has(o.slice(-9)));
+}
 function ownerSend(body,{except}={}){
-  const to=ownerPhones().filter(o=>!except||o.slice(-9)!==except);
+  const to=ownerTextPhones().filter(o=>!except||o.slice(-9)!==except);
   to.forEach(o=>sms(o,body,'owner'));
-  const mc=CFG.mail||{};
-  if(!window.isDemo&&!window.privacyOn&&mc.host&&mc.ownerTexts!==false&&window.regalBridge&&regalBridge.online())
-    ownerMails().forEach(a=>{ try{ mailText(a,letter('owner',body),body) }catch(e){} });
+  if(ownerMailCan()&&ownerVia()!=='text')
+    ownerMails().forEach(a=>{ try{ mailText(a,letter('owner',body),body); to.push(a) }catch(e){} });
   return to;
 }
 const ownerReach=()=>ownerPhones().length>0||ownerMails().length>0;
+/* 8 Dec 2026 (the owner: "I'm not receiving the mails for the invoices"): what stands between a bill and the owners'
+   inbox, said in plain words on Settings → Messages → Email, and the last owner emails with whether they went. */
+function ownerMailCheck(){
+  const mc=CFG.mail||{}, m=CFG.msg||{}, why=[];
+  if(!mc.host||!mc.user||!mc.pass) why.push('The mail server is not filled in (above: Mail server, Address, Password). Nothing can be emailed until it is.');
+  if(!ownerMails().length) why.push('No owner email: put it in Settings → Shop details → Owners.');
+  if(ownerVia()==='text') why.push('“How the owners get their messages” (Messages → Your own copy of every bill) is set to texts only.');
+  const want=m.ownerBills===undefined?'all':m.ownerBills, cashMin=+m.ownerCashMin||0;
+  if(want==='off') why.push('“Tell me about” (Messages → Your own copy of every bill) is set to nothing.');
+  else if(want==='credit'&&!cashMin) why.push('“Tell me about” is set to credit bills only, so cash bills are not sent. Set it to every bill, or set a cash bill limit.');
+  if(+m.ownerMin>0) why.push(`“Only from this much up” is ${fmt(+m.ownerMin)}: smaller bills and payments are not sent.`);
+  if(cashMin>0) why.push(`Cash bill limit is ${fmt(cashMin)}: only cash bills at or over it are sent.`);
+  if(!(window.regalBridge&&regalBridge.online())) why.push('This till is not connected to the shop server, so it cannot email.');
+  const own=new Set(ownerMails()), last=(S.messages||[]).filter(x=>x.via==='mail'&&own.has(String(x.to).toLowerCase())).slice(0,5);
+  return {why,last};
+}
 function ownerMailNow(kind,subject,rows,note){
   try{
     const mc=CFG.mail||{};
@@ -6631,6 +6666,11 @@ function ownerSmsWant(inv,{total,credit}={}){
   const want=cfg.ownerBills===undefined?'all':cfg.ownerBills;
   const kind=total<0?'return':(credit>0.005?'credit':'cash');
   if(want==='off') return {send:false,why:'the owner has this switched off',kind};
+  /* 8 Dec 2026, the owner: "set a limit — if a cash invoice is billed over it, send a mail or a text to the owner".
+     With a cash limit set, a cash bill at or over it always goes (whatever "Tell me about" says), marked as over
+     the limit, and a cash bill under it never does. */
+  const cashMin=+cfg.ownerCashMin||0;
+  if(kind==='cash'&&cashMin>0) return total>=cashMin?{send:true,kind,big:true}:{send:false,why:`a cash bill under the ${fmt(cashMin)} cash limit`,kind};
   if(Math.abs(total)<(+cfg.ownerMin||0)) return {send:false,why:`under the ${fmt(+cfg.ownerMin||0)} the owner set`,kind};
   // a return is money going back out, so it goes with whichever side the shop asked for
   const asked=want==='all'||want===kind||(kind==='return'&&want!=='off');
@@ -6647,7 +6687,8 @@ function ownerTell(inv,c,{total,credit,by,v}={}){
     ? `\nOn credit: ${fmt(credit)}\nThey now owe: ${v.outstanding}`
     : (w.kind==='return'?'\nGoods back':'');
   let to=[];
-  try{ to=ownerSend(tpl('ownerBill',{...v,kind:w.kind.charAt(0).toUpperCase()+w.kind.slice(1)+' bill',by:by||'—',balancePart}),{except:cp}) }
+  const kindTxt=w.big?`Cash bill over ${fmt(+CFG.msg.ownerCashMin||0)}`:w.kind.charAt(0).toUpperCase()+w.kind.slice(1)+' bill';
+  try{ to=ownerSend(tpl('ownerBill',{...v,kind:kindTxt,by:by||'—',balancePart}),{except:cp}) }
   catch(e){ return {send:false,why:e.message,kind:w.kind} }
   return {send:true,kind:w.kind,to};
 }
@@ -7168,7 +7209,8 @@ function receiveCustomer({customerId,amount,method,bank,ref,against=[],date=D(to
  for(const s of [...chosen,...rest]){ const a=Math.min(rem,s.balance); s.balance=+(s.balance-a).toFixed(2); s.paid+=a; rem-=a; if(rem<=0)break }
   const c=C(customerId);
   notify('money',`${fmt(amount)} taken from ${c.name}${advance>0?' · '+fmt(advance)+' held as credit':''}`,'receipts');
-  ownerMailNow('ownerPay',`Payment ${fmt(amount)} from ${c.name}`,[['Receipt',rv.no],['Customer',c.name],['Amount',fmt(amount)],['How',String(method||'').toLowerCase()+(method==='CHEQUE'?` ${ref||''}, dated ${(chq&&chq.date)||date}`:'')],['Held as credit',advance>0?fmt(advance):''],['They still owe',fmt(Math.max(0,partyBal('C',c.id)))]]);
+  // a payment from the payment window (quiet) is told to the owners once for the whole of it, with its slip link, by payTexts
+  if(!quiet&&CFG.msg.ownerPays!==false&&amount>=ownerPayFrom()) ownerMailNow('ownerPay',`Payment ${fmt(amount)} from ${c.name}`,[['Receipt',rv.no],['Customer',c.name],['Amount',fmt(amount)],['How',String(method||'').toLowerCase()+(method==='CHEQUE'?` ${ref||''}, dated ${(chq&&chq.date)||date}`:'')],['Held as credit',advance>0?fmt(advance):''],['They still owe',fmt(Math.max(0,partyBal('C',c.id)))]]);
   if(CFG.msg.autoReceipt&&!quiet) sms(reach(c),tpl('paymentReceived',{amount:fmt(amount),receipt:rv.no,customer:c.name,outstanding:fmt(partyBal('C',c.id)),link:''}));
   return rv;
 }
@@ -7905,8 +7947,8 @@ const CFG={
     text:'A {item} we bought from you has come back from our customer for repair.\nSerial: {serial}\nFault: {fault}\nSold on: {bill} of {buydate} ({warranty})\nOur job No: {job}\nPlease arrange the repair with the company.'},
   ownerBill:{label:'Your own copy of a bill',vars:'{shop} {kind} {invoice} {total} {customer} {by} {balance} {outstanding} {link}',
     text:'{kind}: {invoice}\nAmount: {total}\nCustomer: {customer}\nBilled by: {by}{balancePart}\nView: {link}'},
-  ownerPay:{label:'Your own copy of a payment taken',vars:'{shop} {amount} {receipt} {customer} {how} {by} {outstanding}',
-    text:'Payment received: {amount}\nFrom: {customer}\nPaid by: {how}\nReceipt: {receipt}\nTaken by: {by}\nThey now owe: {outstanding}'},
+  ownerPay:{label:'Your own copy of a payment taken',vars:'{shop} {amount} {receipt} {customer} {how} {by} {outstanding} {link}',
+    text:'Payment received: {amount}\nFrom: {customer}\nPaid by: {how}\nReceipt: {receipt}\nTaken by: {by}\nThey now owe: {outstanding}\nView: {link}'},
   quoteLink:{label:'A quotation sent by its link',vars:'{shop} {quote} {total} {until} {customer} {link}',
     text:'Here is your quotation.\nQuotation No: {quote}\nAmount: {total}\nPrices hold good until {until}.\nSee it: {link}'},
   billLink:{label:'Resending a bill link',vars:'{shop} {invoice} {total} {balance} {link}',
@@ -8908,14 +8950,20 @@ function settings(){
      ${fld('msg.autoSummary','','Daily summary to the owner at '+CFG.bill.summaryTime,'check')}
      ${fld('msg.fbOwner','','Text the owner each customer rating from an e-bill','check')}</div>
     <h2 style="margin-top:16px">Your own copy of every bill</h2>
-    <div class="muted">What went out of the shop while you were not standing in it. It goes to the owner's
-      mobile in <b>Shop details → Owners</b> — ${noteEsc(ownersSay())}.</div>
+    <div class="muted">What went out of the shop while you were not standing in it: each cash bill, each credit bill and each payment taken, with the link to see it. It goes to the owners in <b>Shop details → Owners</b>.
+      Right now: ${(()=>{ const t=ownerTextPhones(), m=ownerVia()!=='text'&&ownerMailCan()?ownerMails():[]; return noteEsc([m.length?'email to '+m.join(' and '):'',t.length?'text to '+t.join(' and '):''].filter(Boolean).join(', ')||'nobody — add an owner mobile or email in Shop details → Owners') })()}.</div>
     <div class="grid2" style="margin-top:8px">
+     <div class="f" style="grid-column:1/-1"><label>How the owners get their messages</label>
+      <select data-set="msg.ownerVia">${[['either','Email if the owner has an email address, a text if not'],['both','Both: a text to every mobile and an email to every address'],['text','Texts only']]
+        .map(o=>`<option value="${o[0]}" ${ownerVia()===o[0]?'selected':''}>${o[1]}</option>`).join('')}</select>
+      <div class="muted">Emails go through the mail server under Email below. While that is not filled in, an owner with an email is texted instead.</div></div>
      <div class="f"><label>Tell me about</label>
       <select data-set="msg.ownerBills">${[['all','every bill'],['credit','credit bills only'],['cash','cash bills only'],['off','nothing']]
         .map(o=>`<option value="${o[0]}" ${(CFG.msg.ownerBills||'all')===o[0]?'selected':''}>${o[1]}</option>`).join('')}</select></div>
-     ${fld('msg.ownerPays','','Text me each customer payment taken, too','check')}
-     ${fld('msg.ownerMin','Only from this much up','Leave at 0 for all of them. On a busy counter this is what keeps it from being a text a minute.','number')}
+     ${fld('msg.ownerPays','','Tell me about each customer payment taken, too, with the link to its slip','check')}
+     ${fld('msg.ownerMin','Only from this much up','Bills and payments under this amount are not sent. Leave at 0 for all of them. On a busy counter this is what keeps it from being a message a minute.','number')}
+     <div class="f"><label>Cash bill limit</label><input data-set="msg.ownerCashMin" type="number" min="0" step="any" value="${+(CFG.msg.ownerCashMin||0)||''}" placeholder="e.g. 50000">
+      <div class="muted">A cash bill at or over this is texted and emailed to the owners straight away, marked “over the limit” — whatever “Tell me about” says. Cash bills under it are not sent. Leave empty for no limit.</div></div>
     </div>
     <div class="card note" style="margin-top:10px">Sign-in codes always go out, whatever is set here — without them nobody can open their page.</div>
     <h2 id="msg-wa" style="margin-top:16px">WhatsApp</h2>
@@ -8938,9 +8986,13 @@ function settings(){
     <h2 id="msg-ownermail" style="margin-top:16px">The owner's email</h2>
     <div class="muted" style="margin-bottom:8px">What happens in the shop, in the owner's inbox. Money that moves outside a sale is emailed the moment it happens; every invoice, with all the rest, comes in one email for the whole day. It goes through the mail server above.</div>
     <div class="f"><label>Goes to</label><div>${ownerMails().length?noteEsc(ownerMails().join(' and ')):'<span class="rust">No owner email yet</span>'} <span class="muted">· the owners' emails are set in <a href="#" data-settab="shop">Shop details → Owners</a></span></div></div>
+    ${(()=>{ const k=ownerMailCheck();
+      return `<div class="card note" style="margin:8px 0;border-left:4px solid ${k.why.length?'var(--chip-rust)':'var(--chip-green)'}"><b>${k.why.length?'Why bill emails may not reach the owners':'Bill emails are set to reach the owners'}</b>
+       ${k.why.length?`<ul style="margin:6px 0 0 18px;padding:0">${k.why.map(w=>`<li>${noteEsc(w)}</li>`).join('')}</ul>`:'<div class="muted">Each bill the owners are told about is texted and emailed at once.</div>'}
+       <div style="margin-top:8px"><b style="font-size:13px">The last emails to the owners</b>${k.last.length?k.last.map(x=>`<div class="muted" style="font-size:13px">${noteEsc(x.at||'')} · ${noteEsc(x.to)} · <b style="color:${/fail/i.test(x.status||'')?'var(--chip-rust)':'inherit'}">${noteEsc(x.status||'')}</b></div>`).join(''):'<div class="muted" style="font-size:13px">None from this till yet.</div>'}</div>
+       <div style="display:flex;gap:6px;align-items:center;margin-top:8px;flex-wrap:wrap"><button class="btn tape sm" data-act="ownerMailTest">Email the owners a test</button><span class="muted" id="ownerMailTestOut"></span></div></div>` })()}
     ${(()=>{ const mc=CFG.mail||{}, ck=(k,txt)=>`<label class="chk"><input type="checkbox" data-set="mail.${k}" ${mc[k]!==false?'checked':''}> ${txt}</label>`;
       return `<div class="grid2" style="margin-top:6px">
-       <div class="f" style="grid-column:1/-1"><label>Every text the owners get</label>${ck('ownerTexts','Email the owners the same message, at the same moment: each bill, the day\'s summary, camera alarms, ratings, leave, staff not in')}</div>
        <div class="f"><label>Straight away</label>${ck('ownerNow','Email the owner the moment it happens')}
         <div style="padding-left:22px">${OWNER_MAIL_KINDS.map(([k,l])=>ck(k,l)).join('<br>')}</div></div>
        <div class="f"><label>Once a day</label>${ck('ownerDay','One email with the whole day: every invoice, payments in and out, supplier bills, expenses, cash borrowed and lent, and anything changed or deleted')}
@@ -23611,7 +23663,7 @@ function tenders(){
   const won=S.tenders.filter(x=>x.status==='won'), sub=S.tenders.filter(x=>['submitted','opened'].includes(x.status));
   const due=(x)=>{ const d=tdDays(x.closing); if(d===null) return '<span class="muted">no closing date</span>'; if(!['received','priced'].includes(x.status)) return `closed ${x.closing}`; return d<0?`<b style="color:var(--chip-rust)">closed ${-d} day${-d===1?'':'s'} ago</b>`:d===0?'<b style="color:var(--chip-rust)">closes today</b>':d<=3?`<b style="color:var(--chip-rust)">closes in ${d} day${d===1?'':'s'}</b>`:`closes in ${d} days` };
   return `<h1 style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap"><span>Quotations &amp; tenders <span class="muted" style="font-size:13px;font-weight:400;margin-left:6px">requests for prices from institutions and companies</span></span>
-    <span style="display:flex;gap:6px"><button class="btn tape" data-act="tdNew">+ New request</button></span></h1>
+    <span style="display:flex;gap:6px"><label class="btn ghost" title="A list of requests typed out elsewhere, with their item lines and prices" style="cursor:pointer">Load from a file<input type="file" accept=".json,application/json" data-tdload style="display:none"></label><button class="btn tape" data-act="tdNew">+ New request</button></span></h1>
    <div class="row" style="margin-bottom:12px">
     ${stat('To price and send',open.length,soon.length?`<b style="color:var(--chip-rust)">${soon.length} closing within 3 days</b>`:'nothing closing soon','y')}
     ${stat('Submitted, awaiting result',sub.length,fmt(sub.reduce((a,x)=>a+tdTotal(x),0))+' quoted','b')}
@@ -23676,7 +23728,7 @@ function tenderDetail(t){
        <select data-tdlevel="${t.id}"><option value="retail" ${lvl==='retail'?'selected':''}>Counter prices</option><option value="wholesale" ${lvl==='wholesale'?'selected':''}>Wholesale prices</option></select></div>`:''}
       <table class="tbl td-lines"><tr><th>#</th><th>Item</th><th>Unit</th><th class="n">Qty</th><th class="n">Our price</th><th class="n">Amount</th>${can('cost')?'<th class="n">Margin</th>':''}<th>Remark</th>${open?'<th></th>':''}</tr>
        ${(t.lines||[]).map((l,i)=>{ const p=l.pid?P(l.pid):null, cost=p?p.cost:null, amt=(+l.qty||0)*(+l.price||0); return `<tr><td>${i+1}</td>
-        <td>${open?`<input data-tdl="${t.id}:${i}:desc" value="${(l.desc||'').replace(/"/g,'&quot;')}" placeholder="Description as they wrote it">`:l.desc}${p?`<div class="muted">${p.code} · in stock ${fq(p.stock)}</div>`:''}</td>
+        <td>${open?`<input data-tdl="${t.id}:${i}:desc" value="${(l.desc||'').replace(/"/g,'&quot;')}" placeholder="Description as they wrote it">`:l.desc}${p?`<div class="muted">${p.code} · in stock ${fq(p.stock)}${!t.docNo&&!open?` · <a href="#" data-act="tdLink" data-id="${t.id}" data-i="${i}">change</a>`:''}</div>`:(!t.docNo&&t.status!=='lost'&&t.status!=='cancelled'?`<div><a href="#" data-act="tdLink" data-id="${t.id}" data-i="${i}" style="font-size:12px">Match to a product</a></div>`:'')}</td>
         <td>${open?`<input data-tdl="${t.id}:${i}:unit" value="${l.unit||''}" style="width:70px">`:l.unit||''}</td>
         <td class="n">${open?`<input data-tdl="${t.id}:${i}:qty" type="number" step="any" value="${l.qty}" style="width:84px;text-align:right">`:fq(l.qty)}</td>
         <td class="n">${open?`<input data-tdl="${t.id}:${i}:price" type="number" step="any" value="${l.price}" style="width:104px;text-align:right">`:money2(l.price)}</td>
@@ -23758,7 +23810,82 @@ function tenderPrint(t){
 }
 function tenderReminders(){ (S.tenders||[]).forEach(t=>{ if(!['received','priced'].includes(t.status)||!t.closing) return; const d=tdDays(t.closing); const key=D(today);
   if(d!==null&&d<=3&&d>=0&&t.remindedOn!==key){ t.remindedOn=key; notify('warn',`${t.org}: quotation ${d===0?'closes today':'closes in '+d+' day'+(d===1?'':'s')}${t.status==='received'?' — not priced yet':''}`,'tenders') } }) }
+/* 8 Dec 2026, the owner: three award letters from one institution, 360 lines between them — "I want to create
+   bills for these". A list typed out elsewhere comes in from a file instead of line by line: Quotations & tenders
+   → Load from a file. The file is {regalTenders:1, tenders:[{org, ref, subject, status, result, notes, lines:[{desc,
+   unit, qty, price, remark}]}]}. A request already here under the same reference is left as it is. A line whose
+   words are exactly a product's name is tied to that product; the rest are tied by hand (Match to a product), since
+   only lines tied to a product can be billed. */
+const tdNorm=(x)=>String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+function tenderLoadFile(file){
+  const rd=new FileReader();
+  rd.onerror=()=>toast('That file could not be read','warn');
+  rd.onload=()=>{
+    let j=null; try{ j=JSON.parse(String(rd.result||'')) }catch(e){}
+    const list=j&&Array.isArray(j.tenders)?j.tenders:null;
+    if(!list||!list.length) return toast('That is not a list of requests this page can load','warn');
+    S.tenders=S.tenders||[];
+    const byName=new Map(); (S.products||[]).forEach(p=>{ if(p.active!==false) byName.set(tdNorm(p.name),p.id) });
+    const txt=(x,n)=>String(x==null?'':x).slice(0,n||200), day=(x)=>/^\d{4}-\d{2}-\d{2}$/.test(String(x||''))?x:'';
+    let added=0, skipped=0, nLines=0, tied=0, first=null; const quotes=[];
+    for(const x of list.slice(0,50)){
+      if(!x||!txt(x.org).trim()) continue;
+      const ref=txt(x.ref,80).trim();
+      if(ref&&S.tenders.some(t=>tdNorm(t.ref)===tdNorm(ref)&&tdNorm(t.org)===tdNorm(x.org))){ skipped++; continue }
+      const lines=(Array.isArray(x.lines)?x.lines:[]).slice(0,1000).map(l=>{ const desc=txt(l&&l.desc,400).trim(), pid=byName.get(tdNorm(desc))||null; if(pid) tied++;
+        return {pid,desc,unit:txt(l&&l.unit,20)||'pcs',qty:+(l&&l.qty)||0,price:+(l&&l.price)||0,remark:txt(l&&l.remark,80)} }).filter(l=>l.desc);
+      const status=TSTATUS[x.status]?x.status:(lines.length?'priced':'received'), total=lines.reduce((a,l)=>a+l.qty*l.price,0);
+      const nt={id:'t'+Math.random().toString(36).slice(2,8),no:tdNo('RFQ'),status,lines,files:[],events:[],
+        terms:{validDays:+(x.terms&&x.terms.validDays)||30,delivery:txt(x.terms&&x.terms.delivery),payment:txt(x.terms&&x.terms.payment),note:''},
+        org:txt(x.org).trim(),orgType:x.orgType==='gov'?'gov':'private',ref,subject:txt(x.subject),contact:txt(x.contact),phone:txt(x.phone,30),email:txt(x.email,120),address:txt(x.address),
+        received:day(x.received)||D(today),via:TVIA[x.via]?x.via:'post',priceLevel:'retail',closing:day(x.closing),closingTime:'',opening:day(x.opening),openingTime:'',openingPlace:'',notes:txt(x.notes,3000)};
+      if(status==='won'||status==='lost') nt.result={date:day(x.result&&x.result.date)||D(today),amount:+(x.result&&x.result.amount)||total,winner:'',note:txt(x.result&&x.result.note)};
+      if(['submitted','opened','won','lost'].includes(status)) nt.submitted={date:day(x.opening)||nt.received,via:nt.via,by:'',total,ref:'',note:''};
+      tdEvent(nt,`Loaded from the file ${file.name}: ${lines.length} line${lines.length===1?'':'s'}, ${fmt(total)}`);
+      /* "I want those bills in my quotation area" (8 Dec 2026): each also becomes a quotation of the till's own
+         (Quotations & delivery notes), in the institution's name, where Print, the link and "Turn into a bill" are.
+         A line tied to a product is that product; any other goes as an open item under the institution's own
+         words, so the whole of it can be billed with nothing left out (an open item moves no stock). */
+      if(lines.length&&status!=='lost'&&status!=='cancelled'){
+        let c=S.customers.find(k=>k.id!==1&&k.active!==false&&tdNorm(k.name)===tdNorm(nt.org));
+        if(!c){ c={id:Math.max(0,...S.customers.map(k=>k.id))+1,code:'C'+String(S.customers.length+1).padStart(4,'0'),name:nt.org,phone:'',level:'retail',limit:0,
+            address:nt.address,email:nt.email,portal:false,lastLogin:null,note:'Added with quotation request '+nt.no}; S.customers.push(c) }
+        const dl=lines.map(l=>{ const p=l.pid?P(l.pid):null, says=l.desc+(l.remark?' — '+l.remark:'');
+          return p?{pid:p.id,qty:l.qty,price:l.price,disc:0,mrp:p.mrp}:{pid:OPEN_PID,name:says+(l.unit&&!/^(nos|pcs)$/i.test(l.unit)?' ['+l.unit+']':''),qty:l.qty,price:l.price,disc:0,open:true,auto:false,mrp:0} });
+        const doc={no:next(DOCK.QUOTE.seq),kind:'QUOTE',date:D(today),customerId:c.id,lines:dl,billDisc:0,total:+dl.reduce((a,l)=>a+Math.round(l.qty*l.price*100)/100,0).toFixed(2),
+          valid:+nt.terms.validDays||CFG.bill.quoteDays,by:S.user.name,status:'open',salesman:null,vehicle:'',note:(ref?'Their ref '+ref:nt.no),link:quoteLinkFor()};
+        S.docs.push(doc); nt.quoteNo=doc.no; quotes.push(doc.no); tdEvent(nt,`Quotation ${doc.no} made of it`);
+      }
+      S.tenders.unshift(nt); added++; nLines+=lines.length; first=first||nt;
+    }
+    if(!added) return toast(skipped?`Nothing new: ${skipped===1?'that request is':'those '+skipped+' requests are'} already here under the same reference`:'No requests in that file','warn');
+    tdSel=first.id; tdFilter=first.status==='won'?'won':'all'; tdQ='';
+    if(quotes.length){ docSel=quotes[0]; docState='open'; docKind='all'; docQ=''; go('docs') } else go('tenders');
+    if(typeof persist==='function') persist(true);
+    toast(`${added} request${added===1?'':'s'} loaded, ${nLines} lines${quotes.length?` — quotation${quotes.length===1?'':'s'} ${quotes.join(', ')} made`:''}${skipped?`; ${skipped} already here left alone`:''}`,'ok');
+  };
+  rd.readAsText(file);
+}
+/* tie a line the institution worded its own way to the product it means, so it can be billed */
+function tenderLinkModal(t,i){
+  const l=t.lines[i]; if(!l) return;
+  const words=tdNorm(l.desc).split(' ').filter(w=>w.length>2).slice(0,3).join(' ');
+  const m=modal(`<h2>Which product is this?</h2>
+   <div class="muted" style="margin-bottom:8px">${noteEsc(l.desc)} · ${fq(l.qty)} ${noteEsc(l.unit||'')} at ${money2(l.price)}</div>
+   <div class="f"><input id="tlQ" value="${noteEsc(words)}" placeholder="Name, code or short code" autocomplete="off"></div>
+   <div id="tlHits" style="max-height:320px;overflow:auto"></div>
+   <div style="display:flex;justify-content:space-between;gap:8px;margin-top:10px"><button class="btn ghost" id="tlNone" ${l.pid?'':'disabled'}>Not a product of ours</button><button class="btn ghost" data-act="closeModal">Close</button></div>`);
+  const q=m.querySelector('#tlQ'), box=m.querySelector('#tlHits');
+  const draw=()=>{ const ws=tdNorm(q.value).split(' ').filter(Boolean);
+    const hits=ws.length?(S.products||[]).filter(p=>p.active!==false&&ws.every(w=>tdNorm(p.name+' '+p.code+' '+(p.short||'')).includes(w))).slice(0,30):[];
+    box.innerHTML=hits.map(p=>`<div class="bl-row" data-pid="${p.id}" style="cursor:pointer;display:flex;justify-content:space-between;gap:10px;padding:8px"><span><b>${noteEsc(p.name)}</b> <span class="muted">${noteEsc(p.code||'')} · ${noteEsc(p.unit||'')} · in stock ${fq(p.stock)}</span></span><span class="muted">${fmt(p.retail)}</span></div>`).join('')
+      ||`<div class="muted" style="padding:10px">${ws.length?'No product with those words. Try fewer words, or add it under Products first.':'Type a few words of the product.'}</div>`;
+    box.querySelectorAll('[data-pid]').forEach(el=>el.onclick=()=>{ const p=P(+el.dataset.pid); if(!p) return; l.pid=p.id; tdEvent(t,`Line ${i+1} tied to ${p.name}`); m.remove(); render(); toast(`Line ${i+1} is ${p.name}`,'ok') }) };
+  q.oninput=draw; draw(); q.focus(); q.select();
+  m.querySelector('#tlNone').onclick=()=>{ l.pid=null; m.remove(); render() };
+}
 function tendersAfter(){
+  document.querySelectorAll('[data-tdload]').forEach(el=>el.onchange=()=>{ const f=el.files&&el.files[0]; el.value=''; if(f) tenderLoadFile(f) });
   const q=$('#tdQ'); if(q) q.oninput=()=>{ tdQ=q.value; const pos=q.selectionStart; render(); const n=$('#tdQ'); n.focus(); n.setSelectionRange(pos,pos) };
   const lq=$('#tdLineQ'); if(lq){ lq.oninput=()=>{ tdLineQ=lq.value; const pos=lq.selectionStart; render(); const n=$('#tdLineQ'); n.focus(); n.setSelectionRange(pos,pos) };
     lq.onkeydown=e=>{ if(e.key==='Enter'){ const first=$('[data-act="tdAddP"]'); if(first) first.click() } } }
@@ -24140,7 +24267,7 @@ function docs(){
   const openD=S.docs.filter(d=>d.kind==='DN'&&d.status==='open');
   return `<h1 style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap">
     <span>Quotations &amp; delivery notes <span class="muted" style="font-size:13px;font-weight:400">${S.docs.length} on the system</span></span>
-    <span style="display:flex;gap:6px"><button class="btn tape" data-view="pos">New quotation <i class="kbd">Ctrl+Q</i></button></span></h1>
+    <span style="display:flex;gap:6px"><label class="btn ghost" title="Quotations typed out elsewhere, with their item lines and prices" style="cursor:pointer">Load from a file<input type="file" accept=".json,application/json" onchange="const f=this.files[0];this.value='';if(f)tenderLoadFile(f)" style="display:none"></label><button class="btn tape" data-view="pos">New quotation <i class="kbd">Ctrl+Q</i></button></span></h1>
   <div class="bl-wrap">
    <div class="card bl-list">
     <div class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -28717,11 +28844,17 @@ function payTexts(rvs,{customer=true,force=false}={}){
     if(link&&!body.includes(link)){ body+='\nSee your slip: '+link; if(tpl.last) tpl.last.body=body }   // sms() knows a template by its words
     sms(reach(c),body); out.customer=reach(c) }
   // both owners, except one who is the customer paying (8 Dec 2026)
-  const cp=c.phone?String(c.phone).replace(/\D/g,'').slice(-9):'', owns=ownerPhones().filter(o=>!cp||o.slice(-9)!==cp);
-  if(owns.length&&CFG.msg.ownerPays!==false&&amount>=(+CFG.msg.ownerPayMin||0)){
-    try{ const body=tpl('ownerPay',{amount:fmt(amount),receipt,customer:c.name,how,by:rvs[0].takenBy||rvs[0].by||S.user.name,outstanding:owes}); owns.forEach(o=>sms(o,body,'owner')); out.owner=owns.join(', ') }catch(e){} }
+  /* 8 Dec 2026, the owner: an owner with an email gets it there, one without gets the text; the slip's link goes
+     with it, as the bill's does; and only from the amount set (Settings → Messages → "Only from this much up"). */
+  const cp=c.phone?String(c.phone).replace(/\D/g,'').slice(-9):'';
+  if(ownerReach()&&CFG.msg.ownerPays!==false&&amount>=ownerPayFrom()){
+    try{ const olink=link||paySlipLink(rvs)||'';
+      let body=tpl('ownerPay',{amount:fmt(amount),receipt,customer:c.name,how,by:rvs[0].takenBy||rvs[0].by||S.user.name,outstanding:owes,link:olink});
+      if(olink&&!body.includes(olink)) body+='\nView: '+olink; else if(!olink) body=body.replace(/\n[^\n]*:\s*$/,'');
+      const went=ownerSend(body,{except:cp}); if(went.length) out.owner=went.join(', ') }catch(e){} }
   return out;
 }
+const ownerPayFrom=()=>+CFG.msg.ownerPayMin||+CFG.msg.ownerMin||0;
 /* ==================== AFTER A CUSTOMER PAYMENT: WHICH SLIP (5 Dec 2026, the owner asked) ====================
    "In the payment I want an option like the end of the billing: large, or small, or no print, or an online slip."
    The payment is already in the books when this is asked — the question is only about the paper:
@@ -38542,10 +38675,19 @@ document.addEventListener('click',e=>{
     tdAddP:()=>{ const t=S.tenders.find(x=>x.id===a.dataset.id), p=P(+a.dataset.pid); t.lines=t.lines||[]; t.lines.push({pid:p.id,desc:p.name,unit:p.unit,qty:1,price:(t.priceLevel==='wholesale'?p.wholesale:p.retail)||0,remark:''}); tdLineQ=''; if(t.status==='received') t.status='priced'; render(); const q=$('#tdLineQ'); if(q) q.focus() },
     tdAddFree:()=>{ const t=S.tenders.find(x=>x.id===a.dataset.id); t.lines=t.lines||[]; t.lines.push({pid:null,desc:'',unit:'pcs',qty:1,price:0,remark:''}); render(); const last=[...document.querySelectorAll('[data-tdl$=":desc"]')].pop(); if(last) last.focus() },
     tdDel:()=>{ const t=S.tenders.find(x=>x.id===a.dataset.id); t.lines.splice(+a.dataset.i,1); render() },
+    tdLink:()=>{ const t=S.tenders.find(x=>x.id===a.dataset.id); if(t) tenderLinkModal(t,+a.dataset.i) },
     tdFileRm:()=>{ const t=S.tenders.find(x=>x.id===a.dataset.id); const f=(t.files||[]).find(x=>String(x.id)===a.dataset.f); if(!f||!confirm('Remove '+f.name+'?')) return;
       fetch('/api/files/'+f.id,{method:'DELETE',headers:{'Authorization':'Bearer '+regalBridge.token()}}).catch(()=>{}); t.files=t.files.filter(x=>x!==f); render() },
     tdToBill:()=>{ const t=S.tenders.find(x=>x.id===a.dataset.id); const known=t.lines.filter(l=>l.pid&&P(l.pid)); if(!known.length) return toast('None of these lines are products on the system — add them under Products first');
       S.pos={lines:known.map(l=>({pid:l.pid,qty:+l.qty||1,price:+l.price||P(l.pid).retail,disc:0})),customer:null,billDisc:0,sel:-1,entry:null,lastBill:S.pos.lastBill}; tdEvent(t,'Items loaded into the till'); go('pos'); toast(`${known.length} line${known.length===1?'':'s'} loaded at the quoted prices${known.length<t.lines.length?` — ${t.lines.length-known.length} not on the system were left out`:''}`) },
+    ownerMailTest:()=>{ const out=$('#ownerMailTestOut'), to=ownerMails();
+      if(!to.length){ out.textContent='Put an owner email in Shop details → Owners first.'; return }
+      if(!(window.regalBridge&&regalBridge.token())){ out.textContent='This till is not connected to the shop server.'; return }
+      out.textContent='Sending…'; const said=[];
+      Promise.all(to.map(addr=>fetch('/api/files/mail/send',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+regalBridge.token()},
+          body:JSON.stringify({to:addr,subject:shopNice()+': test — the owner\'s bill emails',text:'This is a test from the till. Each bill the owners are told about will come to this address like this.'})})
+        .then(async r=>{ const j=await r.json().catch(()=>({})); said.push(r.ok?`✓ ${addr}`:`✗ ${addr}: ${j.error||r.status}`) })
+        .catch(e=>said.push(`✗ ${addr}: ${e.message||'no connection'}`)))).then(()=>{ out.textContent=said.join(' · ') }) },
     ownerDayNow:()=>{ const out=$('#ownerDayOut'); if(!ownerMails().length){ out.textContent='Put an owner email in Shop details → Owners first.'; return }
       if(!(window.regalBridge&&regalBridge.token())){ out.textContent='This till is not connected to the shop server.'; return }
       out.textContent='Sending…'; persist(true);

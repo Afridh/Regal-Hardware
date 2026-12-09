@@ -240,8 +240,10 @@ async function injectQuoteReqs(data) {
   let added = 0;
   for (const row of rows) {
     if (S.web.quotes.some(q => q.no === row.no)) continue;
-    S.web.quotes.push({ ...row.data, no: row.no, name: row.name, phone: row.phone, status: 'new' });
-    S.notif.unshift({ id: 'nq' + row.id.toString(36), kind: 'order', text: `${row.name} (${row.phone}) asks for a quotation on the website: ${String(row.data?.items || '').replace(/\s+/g, ' ').slice(0, 90)}`, view: 'weborders', at: row.data?.time || localTime(), read: false });
+    // MariaDB hands a JSON column back as text unless it is on the MySQL layer's list: read it either way
+    let d = row.data; if (typeof d === 'string') { try { d = JSON.parse(d); } catch { d = {}; } } d = d || {};
+    S.web.quotes.push({ ...d, no: row.no, name: row.name, phone: row.phone, status: 'new' });
+    S.notif.unshift({ id: 'nq' + Number(row.id).toString(36), kind: 'order', text: `${row.name} (${row.phone}) asks for a quotation on the website: ${String(d.items || '').replace(/\s+/g, ' ').slice(0, 90)}`, view: 'weborders', at: d.time || localTime(), read: false });
     added++;
   }
   S.web.quotes = S.web.quotes.slice(-300);

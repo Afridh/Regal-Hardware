@@ -1450,7 +1450,7 @@ async function lateWatch(data) {
   };
   const list = [];
   for (const t of lt.people) if (await fresh('late|' + lt.date + '|' + t.empId)) list.push(t);
-  if (lt.owner.length && await fresh('lateown|' + lt.date)) { list.push(...lt.owner); mailOwners(data.CFG, lt.owner[0].body); }   // and by email (8 Dec 2026)
+  if ((lt.owner.length || lt.ownerBody) && await fresh('lateown|' + lt.date)) { list.push(...lt.owner); mailOwners(data.CFG, lt.ownerBody || lt.owner[0].body); }   // and by email (8 Dec 2026)
   if (list.length) sendStaffTexts(data, list, sendViaProvider);
 }
 async function breakWatch() {

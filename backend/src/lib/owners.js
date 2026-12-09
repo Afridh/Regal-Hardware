@@ -23,6 +23,28 @@ export function ownerPhonesOfShop(shop) {
 }
 export const ownerPhones = (CFG) => ownerPhonesOfShop(CFG?.shop || {});
 
+/* 8 Dec 2026, the owner: "if a mail address is added then to the mail, if not to the phone". How the owners are
+   reached (Settings → Messages → "How the owners get their messages", CFG.msg.ownerVia):
+     either — an owner with an email gets the email, an owner without one gets the text (the default);
+     both   — every owner mobile is texted and every owner email is mailed;
+     text   — texts only.
+   ownerTextPhones is who to TEXT under that rule; mailOwners below does the emails. An owner with an email is
+   still texted while the mail server is not filled in, so a message is never sent nowhere.
+   Keep in step with ownerVia()/ownerTextPhones() in frontend/index.html. */
+export function ownerVia(CFG) {
+  const v = CFG?.msg?.ownerVia;
+  if (v === 'either' || v === 'both' || v === 'text') return v;
+  return CFG?.mail?.ownerTexts === false ? 'text' : 'either';
+}
+export function ownerTextPhones(CFG) {
+  const all = ownerPhones(CFG), m = CFG?.mail || {}, sh = CFG?.shop || {};
+  if (ownerVia(CFG) !== 'either' || !m.host || !m.user || !m.pass) return all;
+  const skip = new Set();
+  for (const [p, mail] of [[sh.owner, sh.ownerMail], [sh.owner2, sh.owner2Mail]])
+    if (isMail(mail)) for (const d of ownerPhonesOfShop({ owner: p })) skip.add(d.slice(-9));
+  return all.filter(d => !skip.has(d.slice(-9)));
+}
+
 /** every owner email, each once (CFG.mail.owner kept for any list typed there before) */
 export function ownerMails(CFG) {
   const raw = [CFG?.shop?.ownerMail, CFG?.shop?.owner2Mail, ...String(CFG?.mail?.owner || '').split(/[,;\s]+/)];
@@ -38,7 +60,7 @@ export function ownerMails(CFG) {
 export async function mailOwners(CFG, body) {
   try {
     const cfg = CFG?.mail || {}, to = ownerMails(CFG);
-    if (cfg.ownerTexts === false || !cfg.host || !cfg.user || !cfg.pass || !to.length || !String(body || '').trim()) return false;
+    if (ownerVia(CFG) === 'text' || !cfg.host || !cfg.user || !cfg.pass || !to.length || !String(body || '').trim()) return false;
     const shop = String(CFG?.shop?.name || 'Regal Hardware').replace(/^REGAL HARDWARE$/, 'Regal Hardware');
     const raw = String(cfg.from || '').trim(), m = raw.match(/^"?([^"<]*?)"?\s*<[^>]*>\s*$/);
     const name = (m ? m[1].trim() : (raw && !raw.includes('@') ? raw : '')) || shop;
