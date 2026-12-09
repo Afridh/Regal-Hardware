@@ -824,7 +824,8 @@ label{display:block;font-size:12px;color:var(--steel);margin-bottom:3px}
 .wa-step>b{width:26px;height:26px;flex:0 0 26px;border-radius:50%;background:#25D366;color:#fff;display:flex;align-items:center;justify-content:center;font-family:Archivo,sans-serif}
 .wa-step .muted{font-size:12px;margin-top:2px}.wa-step code{background:#fff;border:1px solid var(--line);border-radius:3px;padding:0 4px;font-size:11px}
 /* quotation requests & tenders */
-.td-row{grid-template-columns:1fr auto}
+.td-row{grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.td-org{min-width:0}.td-side{white-space:nowrap}
 .td-org b{display:block;font-size:13.5px}.td-org span{display:block;font-size:12px;color:var(--steel);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .td-side{text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:2px}.td-side i{font-style:normal;font-size:11px;color:var(--steel)}.td-side em{font-style:normal;font-family:Archivo,sans-serif;font-size:13px}
 .td-due{margin-top:4px;font-size:12.5px;color:var(--steel)}.td-due.hot{color:var(--chip-rust);font-weight:700}
@@ -23648,20 +23649,22 @@ const tdNo=(k)=>{ S.seq[k]=S.seq[k]||1; return k+'-'+String(S.seq[k]++).padStart
 const tdTotal=t=>(t.lines||[]).length?(t.lines||[]).reduce((a,l)=>a+(+l.qty||0)*(+l.price||0),0):(+t.quoted||0);   // lines if there are any, else the one figure written on their form
 const tdDays=(d)=>{ if(!d) return null; return Math.round((new Date(d+'T00:00:00')-new Date(D(today)+'T00:00:00'))/864e5) };
 const tdEvent=(t,what)=>{ t.events=t.events||[]; t.events.unshift({at:Date.now(),by:S.user.name,what}) };
-function tdList(){ S.tenders=S.tenders||[]; const q=tdQ.toLowerCase().trim();
+function tdList(f){ S.tenders=S.tenders||[]; const q=tdQ.toLowerCase().trim(), F=f||tdFilter;
   let list=S.tenders.filter(t=>!q||[t.no,t.org,t.ref,t.subject,t.contact,t.quoteNo].some(x=>(x||'').toLowerCase().includes(q)));
-  if(tdFilter==='open') list=list.filter(t=>['received','priced'].includes(t.status));
-  if(tdFilter==='submitted') list=list.filter(t=>['submitted','opened'].includes(t.status));
-  if(tdFilter==='soon') list=list.filter(t=>['received','priced'].includes(t.status)&&t.closing&&tdDays(t.closing)<=3);
-  if(tdFilter==='won') list=list.filter(t=>t.status==='won'); if(tdFilter==='lost') list=list.filter(t=>t.status==='lost');
+  if(F==='open') list=list.filter(t=>['received','priced'].includes(t.status));
+  if(F==='submitted') list=list.filter(t=>['submitted','opened'].includes(t.status));
+  if(F==='soon') list=list.filter(t=>['received','priced'].includes(t.status)&&t.closing&&tdDays(t.closing)<=3);
+  if(F==='won') list=list.filter(t=>t.status==='won'); if(F==='lost') list=list.filter(t=>t.status==='lost');
   return list.sort((a,b)=>{ const oa=['received','priced'].includes(a.status)?0:1, ob=['received','priced'].includes(b.status)?0:1; if(oa!==ob) return oa-ob; return (a.closing||'9999').localeCompare(b.closing||'9999')||(b.received||'').localeCompare(a.received||'') }) }
 function tenders(){
   const list=tdList(); S.tenders=S.tenders||[];
   if(!list.some(t=>t.id===tdSel)&&list.length) tdSel=list[0].id;
-  const t=S.tenders.find(x=>x.id===tdSel)||null;
+  const t=list.find(x=>x.id===tdSel)||null;   // only one that is in the list shown (9 Dec 2026: an empty list beside an open request read as "not found")
+  const TDF=[['open','To do'],['soon','Closing soon'],['submitted','Submitted'],['won','Won'],['lost','Lost'],['all','All']], tdN=Object.fromEntries(TDF.map(f=>[f[0],tdList(f[0]).length]));
+  const elsewhere=TDF.filter(f=>f[0]!=='all'&&f[0]!==tdFilter&&tdN[f[0]]>0);
   const open=S.tenders.filter(x=>['received','priced'].includes(x.status)), soon=open.filter(x=>x.closing&&tdDays(x.closing)<=3);
   const won=S.tenders.filter(x=>x.status==='won'), sub=S.tenders.filter(x=>['submitted','opened'].includes(x.status));
-  const due=(x)=>{ const d=tdDays(x.closing); if(d===null) return '<span class="muted">no closing date</span>'; if(!['received','priced'].includes(x.status)) return `closed ${x.closing}`; return d<0?`<b style="color:var(--chip-rust)">closed ${-d} day${-d===1?'':'s'} ago</b>`:d===0?'<b style="color:var(--chip-rust)">closes today</b>':d<=3?`<b style="color:var(--chip-rust)">closes in ${d} day${d===1?'':'s'}</b>`:`closes in ${d} days` };
+  const due=(x)=>{ const d=tdDays(x.closing); if(d===null) return ['received','priced'].includes(x.status)?'<span class="muted">no closing date</span>':''; if(!['received','priced'].includes(x.status)) return `closed ${x.closing}`; return d<0?`<b style="color:var(--chip-rust)">closed ${-d} day${-d===1?'':'s'} ago</b>`:d===0?'<b style="color:var(--chip-rust)">closes today</b>':d<=3?`<b style="color:var(--chip-rust)">closes in ${d} day${d===1?'':'s'}</b>`:`closes in ${d} days` };
   return `<h1 style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap"><span>Quotations &amp; tenders <span class="muted" style="font-size:13px;font-weight:400;margin-left:6px">requests for prices from institutions and companies</span></span>
     <span style="display:flex;gap:6px"><label class="btn ghost" title="A list of requests typed out elsewhere, with their item lines and prices" style="cursor:pointer">Load from a file<input type="file" accept=".json,application/json" data-tdload style="display:none"></label><button class="btn tape" data-act="tdNew">+ New request</button></span></h1>
    <div class="row" style="margin-bottom:12px">
@@ -23673,10 +23676,11 @@ function tenders(){
    <div class="bl-wrap">
     <div class="card bl-list">
      <div class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="tdQ" value="${tdQ.replace(/"/g,'&quot;')}" placeholder="Institution, reference, subject…" autocomplete="off"></div>
-     <div class="chips" style="margin-bottom:6px">${[['open','To do'],['soon','Closing soon'],['submitted','Submitted'],['won','Won'],['lost','Lost'],['all','All']].map(f=>`<button class="${tdFilter===f[0]?'on':''}" data-act="tdFilter" data-v="${f[0]}">${f[1]}</button>`).join('')}</div>
+     <div class="chips" style="margin-bottom:6px">${TDF.map(f=>`<button class="${tdFilter===f[0]?'on':''}" data-act="tdFilter" data-v="${f[0]}">${f[1]}${tdN[f[0]]?` <b>${tdN[f[0]]}</b>`:''}</button>`).join('')}</div>
      <div class="bl-rows">${list.map(x=>`<div class="bl-row td-row ${t&&x.id===t.id?'sel':''}" data-act="tdSel" data-id="${x.id}">
        <div class="td-org"><b>${x.org}</b><span>${x.no}${x.ref?' · their ref '+x.ref:''}</span><span class="muted">${x.subject||''}</span></div>
-       <div class="td-side"><span class="tag ${TSTATUS[x.status][0]}">${TSTATUS[x.status][1].split(' — ')[0]}</span><i>${due(x)}</i>${tdTotal(x)?`<em>${fmt(tdTotal(x))}</em>`:''}</div></div>`).join('')||'<div class="muted" style="padding:20px 8px">Nothing here. Press <b>New request</b> when a letter, email or post arrives.</div>'}</div>
+       <div class="td-side"><span class="tag ${TSTATUS[x.status][0]}">${TSTATUS[x.status][1].split(' — ')[0]}</span><i>${due(x)}</i>${tdTotal(x)?`<em>${fmt(tdTotal(x))}</em>`:''}</div></div>`).join('')||(elsewhere.length?`<div class="muted" style="padding:20px 8px">Nothing under <b>${TDF.find(f=>f[0]===tdFilter)[1]}</b>${tdQ.trim()?' for that search':''}. Look under: ${elsewhere.map(f=>`<button class="btn ghost sm" data-act="tdFilter" data-v="${f[0]}" style="margin:2px">${f[1]} (${tdN[f[0]]})</button>`).join('')}</div>`
+       :'<div class="muted" style="padding:20px 8px">Nothing here. Press <b>New request</b> when a letter, email or post arrives.</div>')}</div>
     </div>
     <div class="card bl-detail">${t?tenderDetail(t):'<div class="muted">No request picked.</div>'}</div>
    </div>`;
@@ -23706,6 +23710,7 @@ function tenderDetail(t){
    <div class="bl-btns">
     <button class="btn ghost" data-act="tdEdit" data-id="${t.id}">Edit details</button>
     ${hasLines?`<button class="btn ghost" data-act="tdPrint" data-id="${t.id}">Print our quotation</button>`:''}
+    ${hasLines&&t.status!=='lost'?`<button class="btn ${t.status==='won'?'tape':'ghost'}" data-act="tdOpenQuote" data-id="${t.id}" title="Its quotation on the Quotations &amp; delivery notes page, where it is printed and turned into a bill">${t.quoteNo&&S.docs.some(x=>x.no===t.quoteNo)?'Open quotation '+t.quoteNo+' → bill':'Make a quotation to bill'}</button>`:''}
     <button class="btn ghost" data-act="tdEmail" data-id="${t.id}" title="${CFG.mail&&CFG.mail.host?'Sends through your mail server with the files you pick':'Set up email under Settings → Messages to send from here'}">Send by email</button>
     ${t.phone?`<button class="btn ghost wa" data-act="tdWa" data-id="${t.id}">${WA_ICON} WhatsApp</button>`:''}
     ${['submitted','opened'].includes(t.status)?`<button class="btn tape" data-act="tdResult" data-id="${t.id}">Record the result</button>`:''}
@@ -23817,6 +23822,28 @@ function tenderReminders(){ (S.tenders||[]).forEach(t=>{ if(!['received','priced
    words are exactly a product's name is tied to that product; the rest are tied by hand (Match to a product), since
    only lines tied to a product can be billed. */
 const tdNorm=(x)=>String(x||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+/* The till's own quotation of a request: in the institution's name, a line tied to a product as that product and
+   any other as an open item under the institution's own words (an open item moves no stock). */
+function tdMakeQuote(nt){
+  const lines=nt.lines||[];
+  let c=S.customers.find(k=>k.id!==1&&k.active!==false&&tdNorm(k.name)===tdNorm(nt.org));
+  if(!c){ c={id:Math.max(0,...S.customers.map(k=>k.id))+1,code:'C'+String(S.customers.length+1).padStart(4,'0'),name:nt.org,phone:'',level:'retail',limit:0,
+      address:nt.address||'',email:nt.email||'',portal:false,lastLogin:null,note:'Added with quotation request '+nt.no}; S.customers.push(c) }
+  const dl=lines.map(l=>{ const p=l.pid?P(l.pid):null, says=l.desc+(l.remark?' — '+l.remark:'');
+    return p?{pid:p.id,qty:+l.qty||0,price:+l.price||0,disc:0,mrp:p.mrp}:{pid:OPEN_PID,name:says+(l.unit&&!/^(nos|pcs)$/i.test(l.unit)?' ['+l.unit+']':''),qty:+l.qty||0,price:+l.price||0,disc:0,open:true,auto:false,mrp:0} });
+  const doc={no:next(DOCK.QUOTE.seq),kind:'QUOTE',date:D(today),customerId:c.id,lines:dl,billDisc:0,total:+dl.reduce((a,l)=>a+Math.round(l.qty*l.price*100)/100,0).toFixed(2),
+    valid:+(nt.terms&&nt.terms.validDays)||CFG.bill.quoteDays,by:S.user.name,status:'open',salesman:null,vehicle:'',note:(nt.ref?'Their ref '+nt.ref:nt.no),link:quoteLinkFor(),tender:nt.id};
+  S.docs.push(doc); nt.quoteNo=doc.no; tdEvent(nt,`Quotation ${doc.no} made of it`);
+  return doc;
+}
+/* from the request to its quotation on the other page — made (again) if it is not there */
+function tdOpenQuote(id){
+  const t=(S.tenders||[]).find(x=>x.id===id); if(!t) return;
+  let d=t.quoteNo&&S.docs.find(x=>x.no===t.quoteNo), made=false;
+  if(!d){ if(!(t.lines||[]).length) return toast('Put its lines in first','warn'); d=tdMakeQuote(t); made=true; persist(true) }
+  docSel=d.no; docState=DOC_STATE[d.status]?d.status:'all'; docKind='TENDER'; docQ=''; go('docs');
+  if(made) toast(`Quotation ${d.no} made of ${t.no}`,'ok');
+}
 function tenderLoadFile(file){
   const rd=new FileReader();
   rd.onerror=()=>toast('That file could not be read','warn');
@@ -23846,21 +23873,12 @@ function tenderLoadFile(file){
          (Quotations & delivery notes), in the institution's name, where Print, the link and "Turn into a bill" are.
          A line tied to a product is that product; any other goes as an open item under the institution's own
          words, so the whole of it can be billed with nothing left out (an open item moves no stock). */
-      if(lines.length&&status!=='lost'&&status!=='cancelled'){
-        let c=S.customers.find(k=>k.id!==1&&k.active!==false&&tdNorm(k.name)===tdNorm(nt.org));
-        if(!c){ c={id:Math.max(0,...S.customers.map(k=>k.id))+1,code:'C'+String(S.customers.length+1).padStart(4,'0'),name:nt.org,phone:'',level:'retail',limit:0,
-            address:nt.address,email:nt.email,portal:false,lastLogin:null,note:'Added with quotation request '+nt.no}; S.customers.push(c) }
-        const dl=lines.map(l=>{ const p=l.pid?P(l.pid):null, says=l.desc+(l.remark?' — '+l.remark:'');
-          return p?{pid:p.id,qty:l.qty,price:l.price,disc:0,mrp:p.mrp}:{pid:OPEN_PID,name:says+(l.unit&&!/^(nos|pcs)$/i.test(l.unit)?' ['+l.unit+']':''),qty:l.qty,price:l.price,disc:0,open:true,auto:false,mrp:0} });
-        const doc={no:next(DOCK.QUOTE.seq),kind:'QUOTE',date:D(today),customerId:c.id,lines:dl,billDisc:0,total:+dl.reduce((a,l)=>a+Math.round(l.qty*l.price*100)/100,0).toFixed(2),
-          valid:+nt.terms.validDays||CFG.bill.quoteDays,by:S.user.name,status:'open',salesman:null,vehicle:'',note:(ref?'Their ref '+ref:nt.no),link:quoteLinkFor()};
-        S.docs.push(doc); nt.quoteNo=doc.no; quotes.push(doc.no); tdEvent(nt,`Quotation ${doc.no} made of it`);
-      }
+      if(lines.length&&status!=='lost'&&status!=='cancelled') quotes.push(tdMakeQuote(nt).no);
       S.tenders.unshift(nt); added++; nLines+=lines.length; first=first||nt;
     }
     if(!added) return toast(skipped?`Nothing new: ${skipped===1?'that request is':'those '+skipped+' requests are'} already here under the same reference`:'No requests in that file','warn');
     tdSel=first.id; tdFilter=first.status==='won'?'won':'all'; tdQ='';
-    if(quotes.length){ docSel=quotes[0]; docState='open'; docKind='all'; docQ=''; go('docs') } else go('tenders');
+    if(quotes.length){ docSel=quotes[0]; docState='open'; docKind='TENDER'; docQ=''; go('docs') } else go('tenders');
     if(typeof persist==='function') persist(true);
     toast(`${added} request${added===1?'':'s'} loaded, ${nLines} lines${quotes.length?` — quotation${quotes.length===1?'':'s'} ${quotes.join(', ')} made`:''}${skipped?`; ${skipped} already here left alone`:''}`,'ok');
   };
@@ -24238,10 +24256,17 @@ function docToBill(no){
 }
 let docQ='', docKind='all';
 let docSel=null, docState='open';
+/* 9 Dec 2026, the owner: "quotation given and tenders are mixing". A quotation made of an institution's request
+   (Quotations & tenders) is a tender quotation: it has its own chip and its own label, and the everyday
+   quotations given at the counter are listed without them. */
+function docTenderSet(){ return new Set((S.tenders||[]).map(t=>t&&t.quoteNo).filter(Boolean)) }
+const docIsTender=(d,set)=>!!(d&&d.kind==='QUOTE'&&(d.tender||(set||docTenderSet()).has(d.no)));
 function docList(){
-  const q=docQ.trim().toLowerCase();
+  const q=docQ.trim().toLowerCase(), tset=docTenderSet();
   return S.docs.filter(d=>{
-      if(docKind!=='all' && d.kind!==docKind) return false;
+      if(docKind==='TENDER'){ if(!docIsTender(d,tset)) return false }
+      else if(docKind==='QUOTE'){ if(d.kind!=='QUOTE'||docIsTender(d,tset)) return false }
+      else if(docKind!=='all' && d.kind!==docKind) return false;
       if(docState!=='all' && d.status!==docState) return false;
       if(!q) return true;
       const c=C(d.customerId)||{};
@@ -24258,7 +24283,7 @@ const DOC_STATE={open:['Waiting','warn'],billed:['Billed','ok'],closed:['Closed'
    whatever was searched for, and the one that is picked open beside it. Waiting comes first, because
    a note that has been billed is finished with and only wanted for looking back at. */
 function docs(){
-  const list=docList();
+  const list=docList(), tset=docTenderSet();
   if(!list.some(d=>d.no===docSel)&&list.length) docSel=list[0].no;
   const doc=list.find(d=>d.no===docSel)||null;
   const days=(d)=>Math.round((today-new Date(d))/864e5);
@@ -24274,7 +24299,7 @@ function docs(){
      <input id="docQ" value="${docQ.replace(/"/g,'&quot;')}" placeholder="Customer, mobile, number, item or amount…" autocomplete="off"></div>
     <div class="chips">${[['open','Waiting'],['billed','Billed'],['closed','Closed'],['all','All']].map(o=>
       `<button class="${docState===o[0]?'on':''}" data-docstate="${o[0]}">${o[1]}</button>`).join('')}</div>
-    <div class="chips" style="margin-bottom:6px">${[['all','Both'],['QUOTE','Quotations'],['DN','Delivery notes']].map(o=>
+    <div class="chips" style="margin-bottom:6px">${[['all','All kinds'],['QUOTE','Quotations given'],['TENDER','Tenders'],['DN','Delivery notes']].map(o=>
       `<button class="${docKind===o[0]?'on':''}" data-act="docKind" data-k="${o[0]}">${o[1]}</button>`).join('')}
      ${(docQ||docKind!=='all'||docState!=='open')?`<button class="clear" data-act="docClear" style="color:var(--chip-rust)">Clear</button>`:''}</div>
     <div class="bl-count"><span><b>${list.length}</b> ${list.length===1?'note':'notes'} · ${fmt(worth)}</span>
@@ -24283,7 +24308,7 @@ function docs(){
      ${list.length?list.slice(0,200).map(d=>{const c=C(d.customerId)||{name:'—'}; const age=days(d.date);
        const stale=d.kind==='QUOTE'&&d.status==='open'&&d.valid&&age>d.valid;
        return `<div class="bl-row ${doc&&d.no===doc.no?'sel':''} ${stale?'oncredit':''}" data-act="docSel" data-no="${d.no}" tabindex="-1">
-        <div class="bl-when"><b>${d.date===D(today)?'Today':d.date===ago(1)?'Yesterday':d.date}</b><span>${d.kind==='QUOTE'?'Quotation':'Delivery note'}</span></div>
+        <div class="bl-when"><b>${d.date===D(today)?'Today':d.date===ago(1)?'Yesterday':d.date}</b><span>${docIsTender(d,tset)?'<b style="color:#2a5db0">Tender</b>':d.kind==='QUOTE'?'Quotation':'Delivery note'}</span></div>
         <div class="bl-who"><b class="${c.id===1?'walk':''}">${c.id===1?'Walk-in':c.name}</b>
          <span class="bl-no2">${d.no}${c.id!==1&&c.phone?' · '+c.phone:''}</span>
          <span class="muted">${d.lines.length} line${d.lines.length===1?'':'s'} · ${d.by}${stale?' · past its date':''}${d.invoice?' · billed as '+d.invoice:''}</span></div>
@@ -38664,7 +38689,7 @@ document.addEventListener('click',e=>{
     csDlvToggle:()=>csDlvToggle(), billDlvDone:()=>billDeliverDone(a.dataset.no), billDlvSlip:()=>dlvSlipPrint(a.dataset.no), billDlvNot:()=>billDeliverMark(a.dataset.no,false), billOpen:()=>{ billSel=a.dataset.no; billQ=''; billType='all'; go('bills') },
     csPaperSet:()=>csSetPaper(CS.paper===a.dataset.k&&a.dataset.k==='none'?null:a.dataset.k),
     invMore:()=>{ invLimit+=200; const keep=$('#main').scrollTop; render(); $('#main').scrollTop=keep },
-    tdNew:()=>tenderModal(null), tdEdit:()=>tenderModal(a.dataset.id), tdSel:()=>{ tdSel=a.dataset.id; tdLineQ=''; render() }, tdFilter:()=>{ tdFilter=a.dataset.v; render() },
+    tdOpenQuote:()=>tdOpenQuote(a.dataset.id), tdNew:()=>tenderModal(null), tdEdit:()=>tenderModal(a.dataset.id), tdSel:()=>{ tdSel=a.dataset.id; tdLineQ=''; render() }, tdFilter:()=>{ tdFilter=a.dataset.v; render() },
     tdPrint:()=>tenderPrint(S.tenders.find(x=>x.id===a.dataset.id)), tdEmail:()=>tenderEmail(S.tenders.find(x=>x.id===a.dataset.id)),
     tdSubmit:()=>tenderSubmitModal(S.tenders.find(x=>x.id===a.dataset.id)), tdResult:()=>tenderResultModal(S.tenders.find(x=>x.id===a.dataset.id)),
     tdSubmitInline:()=>{ const t=S.tenders.find(x=>x.id===a.dataset.id); const total=tdTotal(t); if(!(total>0)) return toast('Put the price in first'); const g=id=>($('#'+id)||{}).value||'';
